@@ -113,6 +113,7 @@ NOTICE_SUBJECT = "[Galaxy bulk] European Galaxy - Updated Terms of Service and P
 NOTICE_BODY = "Dear Galaxy community, ... (template from issue #1126)"
 
 celery_app = None  # initialised lazily by enqueue_history_purge (stage 3 only)
+http = requests.Session()  # keep-alive TLS/TCP pool across all API calls
 
 utcnow = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
@@ -121,7 +122,7 @@ utcnow = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 def api(method, path, **kwargs):
     kwargs.setdefault("params", {})["key"] = API_KEY
-    r = requests.request(method, f"{API_URL}{path}", timeout=60, **kwargs)
+    r = http.request(method, f"{API_URL}{path}", timeout=60, **kwargs)
     r.raise_for_status()
     return r.json() if r.content else None
 
@@ -210,7 +211,9 @@ ACTIVE_NOTICE_SUBQUERY = """
 ACTIVE_USERS_SQL = """
     -- Uses short-circuiting NOT EXISTS per signal instead of joining three
     -- 1-to-many tables together (which would cause a Cartesian explosion on
-    -- active power users). Correlated MAX() runs only on the inactive subset.
+    -- active power users). Correlated MAX() runs only on the inactive subset,
+    -- and the latest active notice is fetched via LATERAL only for the final
+    -- LIMIT rows (eliminating N+1 queries).
     WITH candidates AS (
         SELECT u.id, u.email, u.username,
                GREATEST(
@@ -251,11 +254,28 @@ ACTIVE_USERS_SQL = """
                 AND h.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
           )
           {notice_filter}
+    ),
+    limited AS (
+        SELECT id, email, username, last_activity
+        FROM candidates
+        ORDER BY last_activity, id
+        LIMIT %(limit)s
     )
-    SELECT id, email, username, last_activity
-    FROM candidates
-    ORDER BY last_activity, id
-    LIMIT %(limit)s
+    SELECT l.id, l.email, l.username, l.last_activity,
+           ln.notice_id, ln.notice_time, ln.una_deleted
+    FROM limited l
+    LEFT JOIN LATERAL (
+        SELECT n.id AS notice_id, n.create_time AS notice_time,
+               una.deleted AS una_deleted
+        FROM user_notification_association una
+        JOIN notification n ON n.id = una.notification_id
+        WHERE una.user_id = l.id
+          AND n.source = %(notice_source)s
+          AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
+        ORDER BY n.create_time DESC
+        LIMIT 1
+    ) ln ON TRUE
+    ORDER BY l.last_activity, l.id
     -- NB: no upper bound: accounts inactive >= 10 years are NOT excluded here.
     -- They enter the notice track like everyone else (email first), then flow
     -- through stage 2/3 and finally stage 4 -- never purged without a notice.
@@ -268,17 +288,6 @@ ACTIVE_USERS_SQL = """
     -- history.update_time and would reset the stage-4 window.
 """
 
-LATEST_NOTICE_SQL = """
-    SELECT n.id, n.create_time, una.seen_time, una.deleted
-    FROM user_notification_association una
-    JOIN notification n ON n.id = una.notification_id
-    WHERE una.user_id = %(user_id)s
-      AND n.source = %(source)s
-      AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
-    ORDER BY n.create_time DESC
-    LIMIT 1
-"""
-
 UNPURGED_HISTORY_SUBQUERY = """
     SELECT 1 FROM history h
     WHERE h.user_id = u.id
@@ -288,24 +297,47 @@ UNPURGED_HISTORY_SUBQUERY = """
 """
 
 DEACTIVATED_CANDIDATES_SQL = f"""
-    SELECT u.id, u.email,
-           COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp) AS deactivated_at
-    FROM galaxy_user u
-    WHERE u.deleted = TRUE
-      AND u.purged  = FALSE
-      AND lower(u.email) != ALL(%(admin_emails)s)
-      AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
-              < (now() AT TIME ZONE 'utc') - %(window)s
-      AND (
-          EXISTS ({UNPURGED_HISTORY_SUBQUERY})
-          OR EXISTS (SELECT 1 FROM galaxy_session s WHERE s.user_id = u.id)
-          OR EXISTS (SELECT 1 FROM api_keys k WHERE k.user_id = u.id)
-          OR EXISTS (SELECT 1 FROM oidc_user_authnz_tokens o WHERE o.user_id = u.id)
-          OR EXISTS (SELECT 1 FROM password_reset_token p WHERE p.user_id = u.id)
-          OR u.activation_token IS NOT NULL
-      )
-    ORDER BY deactivated_at, u.id
-    LIMIT %(limit)s
+    -- Fetches pending history/dataset and credential counts for the final
+    -- LIMIT rows in one query, avoiding N+1 round-trips in Pass 2.
+    WITH limited AS (
+        SELECT u.id, u.email,
+               COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp) AS deactivated_at,
+               (u.activation_token IS NOT NULL)::int AS n_act_tokens
+        FROM galaxy_user u
+        WHERE u.deleted = TRUE
+          AND u.purged  = FALSE
+          AND lower(u.email) != ALL(%(admin_emails)s)
+          AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
+                  < (now() AT TIME ZONE 'utc') - %(window)s
+          AND (
+              EXISTS ({UNPURGED_HISTORY_SUBQUERY})
+              OR EXISTS (SELECT 1 FROM galaxy_session s WHERE s.user_id = u.id)
+              OR EXISTS (SELECT 1 FROM api_keys k WHERE k.user_id = u.id)
+              OR EXISTS (SELECT 1 FROM oidc_user_authnz_tokens o WHERE o.user_id = u.id)
+              OR EXISTS (SELECT 1 FROM password_reset_token p WHERE p.user_id = u.id)
+              OR u.activation_token IS NOT NULL
+          )
+        ORDER BY deactivated_at, u.id
+        LIMIT %(limit)s
+    )
+    SELECT l.id, l.email, l.deactivated_at,
+           COALESCE(hd.n_hist, 0) AS n_hist,
+           COALESCE(hd.n_datasets, 0) AS n_datasets,
+           (SELECT COUNT(*) FROM galaxy_session s WHERE s.user_id = l.id) AS n_sessions,
+           (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = l.id) AS n_api_keys,
+           (SELECT COUNT(*) FROM oidc_user_authnz_tokens o WHERE o.user_id = l.id) AS n_oidc,
+           (SELECT COUNT(*) FROM password_reset_token p WHERE p.user_id = l.id) AS n_resets,
+           l.n_act_tokens
+    FROM limited l
+    LEFT JOIN LATERAL (
+        SELECT COUNT(DISTINCT h.id) AS n_hist, COUNT(hda.id) AS n_datasets
+        FROM history h
+        LEFT JOIN history_dataset_association hda
+               ON hda.history_id = h.id AND hda.purged IS NOT TRUE
+        WHERE h.user_id = l.id
+          AND (h.purged IS NOT TRUE OR hda.id IS NOT NULL)
+    ) hd ON TRUE
+    ORDER BY l.deactivated_at, l.id
 """
 
 PURGE_CANDIDATES_SQL = f"""
@@ -362,18 +394,6 @@ PURGE_CANDIDATES_SQL = f"""
 """
 
 
-def latest_notice_time(db, user_id):
-    """Latest gdpr notice row for the user, or None. Expired rows are removed
-    by Galaxy's daily cleanup task; a missing row deliberately means "notify
-    (again)" — see the NOTICE_EXPIRATION comment."""
-    with db.cursor() as cur:
-        cur.execute(LATEST_NOTICE_SQL, {"user_id": user_id, "source": NOTICE_SOURCE})
-        row = cur.fetchone()  # (id, create_time, seen_time, una_deleted)
-        if row:
-            return row[1], f"notification {row[0]} (una_deleted={row[3]})"
-    return None, None
-
-
 # --- stage actions ------------------------------------------------------------------
 
 def deactivate_user(encoded_id):
@@ -381,24 +401,6 @@ def deactivate_user(encoded_id):
 
 
 PURGE_TASK_NAME = "galaxy.purge_history_datasets"
-
-
-def user_pending_data_counts(db, user_id):
-    """Dry-run preview: how many of the user's histories are not yet purged
-    (`purged IS NOT TRUE` covers legacy rows where purged is NULL, or
-    histories marked purged that still contain unpurged HDAs), and how many
-    datasets inside them still hold files."""
-    with db.cursor() as cur:
-        cur.execute(
-            """SELECT COUNT(DISTINCT h.id), COUNT(hda.id)
-               FROM history h
-               LEFT JOIN history_dataset_association hda
-                      ON hda.history_id = h.id AND hda.purged IS NOT TRUE
-               WHERE h.user_id = %s
-                 AND (h.purged IS NOT TRUE OR hda.id IS NOT NULL)""",
-            (user_id,),
-        )
-        return cur.fetchone()  # (n_histories, n_datasets)
 
 
 def purge_history_request(history_id):
@@ -500,73 +502,46 @@ def purge_user_data(db, user_id):
     return len(history_ids)
 
 
-CREDENTIAL_COUNT_SQL = """
-    SELECT (SELECT COUNT(*) FROM galaxy_session WHERE user_id = %(uid)s),
-           (SELECT COUNT(*) FROM api_keys WHERE user_id = %(uid)s),
-           (SELECT COUNT(*) FROM oidc_user_authnz_tokens WHERE user_id = %(uid)s),
-           (SELECT COUNT(*) FROM password_reset_token WHERE user_id = %(uid)s),
-           (SELECT COUNT(*) FROM galaxy_user WHERE id = %(uid)s AND activation_token IS NOT NULL)
-"""
-
-
-def user_credential_counts(db, user_id):
-    """Dry-run preview of purge_user_credentials."""
-    with db.cursor() as cur:
-        cur.execute(CREDENTIAL_COUNT_SQL, {"uid": user_id})
-        sessions, keys, oidc, resets, act_tokens = cur.fetchone()
-    return {"sessions": sessions, "api_keys": keys,
-            "oidc_tokens": oidc, "password_reset_tokens": resets,
-            "activation_tokens": act_tokens}
-
-
-def purge_user_credentials(db, user_id):
+def purge_user_credentials(db, user_id, counts=None):
     """Remove the user's credentials and session data (data minimisation,
-    Art. 5(1)(c) GDPR): API keys, OIDC tokens, password-reset tokens and
-    sessions — galaxy_session stores IP addresses, which have no purpose on a
-    deactivated account. Galaxy's own user purge (stage 4) leaves all of
-    these in place.
+    Art. 5(1)(c) GDPR): API keys, OIDC tokens, password-reset tokens,
+    activation tokens and sessions — galaxy_session stores IP addresses,
+    which have no purpose on a deactivated account. Galaxy's own user purge
+    (stage 4) leaves all of these in place.
 
     Deletion order matters: job, event and user_action rows reference
     galaxy_session via NO ACTION foreign keys (the columns are nullable), and
-    galaxy_session_to_history must be cleared before the sessions (its
-    .session_id FK cascades, but a bare session delete can still be blocked
-    by rows referencing the session from elsewhere). So: null the
-    referencing session_id columns, drop the history links, then delete the
-    sessions and the credentials. Idempotent: re-runs delete 0 rows."""
+    galaxy_session_to_history must be cleared before the sessions. Fetches
+    session_ids once and skips all session statements when empty; when
+    `counts` is supplied from DEACTIVATED_CANDIDATES_SQL, also skips empty
+    credential tables. Idempotent: re-runs delete 0 rows."""
+    sessions = keys = oidc = resets = act_tokens = 0
     with db.cursor() as cur:
-        cur.execute(
-            """UPDATE job SET session_id = NULL
-                WHERE session_id IN (SELECT id FROM galaxy_session WHERE user_id = %s)""",
-            (user_id,),
-        )
-        cur.execute(
-            """UPDATE event SET session_id = NULL
-                WHERE session_id IN (SELECT id FROM galaxy_session WHERE user_id = %s)""",
-            (user_id,),
-        )
-        cur.execute(
-            """UPDATE user_action SET session_id = NULL
-                WHERE session_id IN (SELECT id FROM galaxy_session WHERE user_id = %s)""",
-            (user_id,),
-        )
-        cur.execute(
-            """DELETE FROM galaxy_session_to_history
-                WHERE session_id IN (SELECT id FROM galaxy_session WHERE user_id = %s)""",
-            (user_id,),
-        )
-        cur.execute("DELETE FROM galaxy_session WHERE user_id = %s", (user_id,))
-        sessions = cur.rowcount
-        cur.execute("DELETE FROM api_keys WHERE user_id = %s", (user_id,))
-        keys = cur.rowcount
-        cur.execute("DELETE FROM oidc_user_authnz_tokens WHERE user_id = %s", (user_id,))
-        oidc = cur.rowcount
-        cur.execute("DELETE FROM password_reset_token WHERE user_id = %s", (user_id,))
-        resets = cur.rowcount
-        cur.execute(
-            "UPDATE galaxy_user SET activation_token = NULL WHERE id = %s AND activation_token IS NOT NULL",
-            (user_id,),
-        )
-        act_tokens = cur.rowcount
+        if counts is None or counts.get("sessions"):
+            cur.execute("SELECT id FROM galaxy_session WHERE user_id = %s", (user_id,))
+            session_ids = [r[0] for r in cur.fetchall()]
+            if session_ids:
+                cur.execute("UPDATE job SET session_id = NULL WHERE session_id = ANY(%s)", (session_ids,))
+                cur.execute("UPDATE event SET session_id = NULL WHERE session_id = ANY(%s)", (session_ids,))
+                cur.execute("UPDATE user_action SET session_id = NULL WHERE session_id = ANY(%s)", (session_ids,))
+                cur.execute("DELETE FROM galaxy_session_to_history WHERE session_id = ANY(%s)", (session_ids,))
+                cur.execute("DELETE FROM galaxy_session WHERE id = ANY(%s)", (session_ids,))
+                sessions = cur.rowcount
+        if counts is None or counts.get("api_keys"):
+            cur.execute("DELETE FROM api_keys WHERE user_id = %s", (user_id,))
+            keys = cur.rowcount
+        if counts is None or counts.get("oidc_tokens"):
+            cur.execute("DELETE FROM oidc_user_authnz_tokens WHERE user_id = %s", (user_id,))
+            oidc = cur.rowcount
+        if counts is None or counts.get("password_reset_tokens"):
+            cur.execute("DELETE FROM password_reset_token WHERE user_id = %s", (user_id,))
+            resets = cur.rowcount
+        if counts is None or counts.get("activation_tokens"):
+            cur.execute(
+                "UPDATE galaxy_user SET activation_token = NULL WHERE id = %s AND activation_token IS NOT NULL",
+                (user_id,),
+            )
+            act_tokens = cur.rowcount
     db.commit()
     return {"sessions": sessions, "api_keys": keys,
             "oidc_tokens": oidc, "password_reset_tokens": resets,
@@ -659,9 +634,9 @@ def main():
                     "limit": args.limit,
                 })
                 rows = cur.fetchall()
-            for uid, email, username, last_activity in rows:
+            for uid, email, username, last_activity, notice_id, notice_time, una_deleted in rows:
                 try:
-                    notice_time, notice_via = latest_notice_time(db, uid)
+                    notice_via = f"notification {notice_id} (una_deleted={una_deleted})" if notice_id else None
                     came_back = notice_time and last_activity > notice_time
 
                     if notice_time is None:
@@ -731,9 +706,8 @@ def main():
                     "limit": args.limit,
                 })
                 rows = cur.fetchall()
-            for uid, email, deactivated_at in rows:
+            for uid, email, deactivated_at, n_hist, n_datasets, n_sess, n_keys, n_oidc, n_resets, n_act in rows:
                 try:
-                    n_hist, n_datasets = user_pending_data_counts(db, uid)
                     if n_hist == 0:
                         print(f"SKIP   user {uid} ({email}) no unpurged histories")
                         planned["skipped"] += 1
@@ -751,10 +725,11 @@ def main():
                     # also when the histories were already purged by an
                     # earlier run (idempotent; closes Galaxy's own gap — its
                     # user purge keeps api keys, tokens and sessions/IPs)
-                    if args.dry_run:
-                        cred = user_credential_counts(db, uid)
-                    else:
-                        cred = purge_user_credentials(db, uid)
+                    cred = {"sessions": n_sess, "api_keys": n_keys,
+                            "oidc_tokens": n_oidc, "password_reset_tokens": n_resets,
+                            "activation_tokens": n_act}
+                    if not args.dry_run:
+                        cred = purge_user_credentials(db, uid, counts=cred)
                     cred_str = ", ".join(f"{k}={v}" for k, v in cred.items() if v)
                     if cred_str:
                         print(f"       -> credentials removed: {cred_str}")
@@ -802,6 +777,7 @@ def main():
     finally:
         if ledger_fh is not None:
             ledger_fh.close()
+        http.close()
         db.close()
 
     if args.dry_run:
