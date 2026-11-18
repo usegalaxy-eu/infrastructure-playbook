@@ -129,9 +129,20 @@ def api(method, path, **kwargs):
 def lookup_encoded_id(email, deleted=False):
     """Resolve a user's Galaxy *encoded* id by exact case-insensitive email.
     Uses f_email filtering on the admin users index rather than loading the
-    entire user table into memory; returns None if not found."""
+    entire user table into memory; returns None if not found.
+
+    NB: in Galaxy 26.1, GET /api/users supports limit/offset pagination while
+    GET /api/users/deleted ignores them and returns all matches in one list;
+    we only paginate for active users to avoid an infinite loop if >100
+    deleted emails share a substring."""
     path = "/api/users/deleted" if deleted else "/api/users"
     target = email.lower()
+    if deleted:
+        page = api("GET", path, params={"f_email": email})
+        for u in page or ():
+            if u["email"].lower() == target:
+                return u["id"]
+        return None
     offset, page_size = 0, 100
     while True:
         page = api("GET", path, params={"f_email": email, "limit": page_size, "offset": offset})
@@ -146,14 +157,15 @@ def lookup_encoded_id(email, deleted=False):
 
 
 def send_notice(encoded_id):
-    expires = utcnow() + NOTICE_EXPIRATION
+    now = utcnow()
+    expires = now + NOTICE_EXPIRATION
     return api("POST", "/api/notifications", json={
         "recipients": {"user_ids": [encoded_id]},
         "notification": {
             "source": NOTICE_SOURCE,
             "category": NOTICE_CATEGORY,
             "variant": NOTICE_VARIANT,
-            "publication_time": utcnow().isoformat(),
+            "publication_time": now.isoformat(),
             "expiration_time": expires.isoformat(),
             "content": {
                 "category": NOTICE_CATEGORY,
@@ -166,14 +178,15 @@ def send_notice(encoded_id):
 
 def send_deactivation_notice(encoded_id):
     """Immediate follow-up to a successful DELETE /api/users (HTTP 204)."""
-    expires = utcnow() + NOTICE_EXPIRATION
+    now = utcnow()
+    expires = now + NOTICE_EXPIRATION
     return api("POST", "/api/notifications", json={
         "recipients": {"user_ids": [encoded_id]},
         "notification": {
             "source": DEACTIVATION_SOURCE,
             "category": NOTICE_CATEGORY,
             "variant": NOTICE_VARIANT,
-            "publication_time": utcnow().isoformat(),
+            "publication_time": now.isoformat(),
             "expiration_time": expires.isoformat(),
             "content": {
                 "category": NOTICE_CATEGORY,
@@ -266,26 +279,36 @@ LATEST_NOTICE_SQL = """
     LIMIT 1
 """
 
-DEACTIVATED_CANDIDATES_SQL = """
-    SELECT u.id, u.email, u.update_time AS deactivated_at
+UNPURGED_HISTORY_SUBQUERY = """
+    SELECT 1 FROM history h
+    WHERE h.user_id = u.id
+      AND (h.purged IS NOT TRUE
+           OR EXISTS (SELECT 1 FROM history_dataset_association hda
+                      WHERE hda.history_id = h.id AND hda.purged IS NOT TRUE))
+"""
+
+DEACTIVATED_CANDIDATES_SQL = f"""
+    SELECT u.id, u.email,
+           COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp) AS deactivated_at
     FROM galaxy_user u
     WHERE u.deleted = TRUE
       AND u.purged  = FALSE
       AND lower(u.email) != ALL(%(admin_emails)s)
-      AND u.update_time < (now() AT TIME ZONE 'utc') - %(window)s
+      AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
+              < (now() AT TIME ZONE 'utc') - %(window)s
       AND (
-          EXISTS (SELECT 1 FROM history h WHERE h.user_id = u.id AND h.purged IS NOT TRUE)
+          EXISTS ({UNPURGED_HISTORY_SUBQUERY})
           OR EXISTS (SELECT 1 FROM galaxy_session s WHERE s.user_id = u.id)
           OR EXISTS (SELECT 1 FROM api_keys k WHERE k.user_id = u.id)
           OR EXISTS (SELECT 1 FROM oidc_user_authnz_tokens o WHERE o.user_id = u.id)
           OR EXISTS (SELECT 1 FROM password_reset_token p WHERE p.user_id = u.id)
           OR u.activation_token IS NOT NULL
       )
-    ORDER BY u.update_time, u.id
+    ORDER BY deactivated_at, u.id
     LIMIT %(limit)s
 """
 
-PURGE_CANDIDATES_SQL = """
+PURGE_CANDIDATES_SQL = f"""
     -- Stage 4 anchors on the deactivation marker (u.update_time): stage 3
     -- deletes the user's session rows (IP minimisation), so the session-based
     -- last_action signal is gone by then, and falling back to create_time
@@ -294,12 +317,12 @@ PURGE_CANDIDATES_SQL = """
     -- recalculation is raw SQL, the history purge passes
     -- preserve_owner_update_time=True). Job rows that finish after
     -- deactivation can still extend the window via GREATEST.
-    -- Stage 4 also requires that stage 3 has already purged all histories, so
-    -- --limit can never let stage 4 overtake stage 3 and orphan dataset files.
+    -- Stage 4 also requires that stage 3 has already purged all histories/HDAs,
+    -- so --limit can never let stage 4 overtake stage 3 and orphan dataset files.
     WITH candidates AS (
         SELECT u.id, u.email, u.deleted,
                GREATEST(
-                   u.update_time,
+                   COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp),
                    (SELECT MAX(COALESCE(s.last_action, s.update_time))
                       FROM galaxy_session s WHERE s.user_id = u.id),
                    (SELECT MAX(j.update_time)
@@ -315,12 +338,11 @@ PURGE_CANDIDATES_SQL = """
           AND lower(u.email) != ALL(%(admin_emails)s)
           -- the 6-month data-retention window after deactivation must have
           -- elapsed before the account record itself is pseudonymised
-          AND u.update_time < (now() AT TIME ZONE 'utc') - %(stage3_window)s
-          AND u.update_time < (now() AT TIME ZONE 'utc') - %(window)s
-          AND NOT EXISTS (
-              SELECT 1 FROM history h
-              WHERE h.user_id = u.id AND h.purged IS NOT TRUE
-          )
+          AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
+                  < (now() AT TIME ZONE 'utc') - %(stage3_window)s
+          AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
+                  < (now() AT TIME ZONE 'utc') - %(window)s
+          AND NOT EXISTS ({UNPURGED_HISTORY_SUBQUERY})
           AND NOT EXISTS (
               SELECT 1 FROM galaxy_session s
               WHERE s.user_id = u.id
@@ -363,15 +385,17 @@ PURGE_TASK_NAME = "galaxy.purge_history_datasets"
 
 def user_pending_data_counts(db, user_id):
     """Dry-run preview: how many of the user's histories are not yet purged
-    (`purged IS NOT TRUE` covers legacy rows where purged is NULL), and how
-    many datasets inside them still hold files."""
+    (`purged IS NOT TRUE` covers legacy rows where purged is NULL, or
+    histories marked purged that still contain unpurged HDAs), and how many
+    datasets inside them still hold files."""
     with db.cursor() as cur:
         cur.execute(
             """SELECT COUNT(DISTINCT h.id), COUNT(hda.id)
                FROM history h
                LEFT JOIN history_dataset_association hda
                       ON hda.history_id = h.id AND hda.purged IS NOT TRUE
-               WHERE h.user_id = %s AND h.purged IS NOT TRUE""",
+               WHERE h.user_id = %s
+                 AND (h.purged IS NOT TRUE OR hda.id IS NOT NULL)""",
             (user_id,),
         )
         return cur.fetchone()  # (n_histories, n_datasets)
@@ -442,9 +466,12 @@ def purge_user_data(db, user_id):
     Returns the number of histories processed."""
     with db.cursor() as cur:
         cur.execute(
-            """SELECT id FROM history
-               WHERE user_id = %s AND purged IS NOT TRUE
-               ORDER BY id""",
+            """SELECT id FROM history h
+               WHERE h.user_id = %s
+                 AND (h.purged IS NOT TRUE
+                      OR EXISTS (SELECT 1 FROM history_dataset_association hda
+                                 WHERE hda.history_id = h.id AND hda.purged IS NOT TRUE))
+               ORDER BY h.id""",
             (user_id,),
         )
         history_ids = [row[0] for row in cur.fetchall()]
@@ -595,6 +622,9 @@ def main():
     # dry-run must not even create the ledger file
     ledger = ledger_fh = None
     if not args.dry_run:
+        ledger_dir = os.path.dirname(os.path.abspath(LEDGER))
+        if ledger_dir:
+            os.makedirs(ledger_dir, exist_ok=True)
         ledger_exists = os.path.exists(LEDGER)
         ledger_fh = open(LEDGER, "a")
         ledger = csv.writer(ledger_fh)

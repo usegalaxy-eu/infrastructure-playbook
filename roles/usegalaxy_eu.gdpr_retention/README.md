@@ -25,8 +25,9 @@ installs `uv`, pre-warms the dependency cache at deploy time, and the cron
 job pins `UV_CACHE_DIR` under `/opt/gdpr`.
 
 Stage 3 reuses **Galaxy's own purge machinery**: for every history not yet
-purged it normalizes any legacy `purged IS NULL` flags on the history's HDAs
-and datasets to `FALSE` (Galaxy's `purge_history_datasets` and `user_can_purge`
+purged (or already marked `purged` while still holding unpurged HDAs) it
+normalizes any legacy `purged IS NULL` flags on the history's HDAs and
+datasets to `FALSE` (Galaxy's `purge_history_datasets` and `user_can_purge`
 check `FALSE` strictly and would otherwise skip them), enqueues the same
 `purge_history_datasets` celery task that `HistoryManager.purge()` dispatches —
 marking HDAs and HDCAs deleted+purged, removing the dataset files from the

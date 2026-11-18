@@ -44,7 +44,7 @@
 
 - name: Deploy .pgpass for the database connection
   ansible.builtin.copy:
-    content: "{{ gdpr_retention_db_host }}:{{ gdpr_retention_db_port }}:{{ gdpr_retention_db_name }}:{{ gdpr_retention_db_user }}:{{ postgres_pass }}"
+    content: "{{ gdpr_retention_db_host }}:{{ gdpr_retention_db_port }}:{{ gdpr_retention_db_name }}:{{ gdpr_retention_db_user }}:{{ postgres_pass | replace('\\\\', '\\\\\\\\') | replace(':', '\\\\:') }}"
     dest: "{{ gdpr_retention_pgpass_path }}"
     owner: "{{ gdpr_retention_user }}"
     group: "{{ gdpr_retention_group }}"
