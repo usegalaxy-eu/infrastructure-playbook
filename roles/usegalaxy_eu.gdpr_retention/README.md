@@ -25,11 +25,13 @@ installs `uv`, pre-warms the dependency cache at deploy time, and the cron
 job pins `UV_CACHE_DIR` under `/opt/gdpr`.
 
 Stage 3 reuses **Galaxy's own purge machinery**: for every history not yet
-purged it enqueues the same `purge_history_datasets` celery task that
-`HistoryManager.purge()` dispatches — marking HDAs and HDCAs deleted+purged,
-removing the dataset files from the object store and recalculating the
-user's quota — then marks the history itself deleted+purged in SQL (exactly
-what `HistoryManager.purge()` does synchronously). The task is enqueued on
+purged it normalizes any legacy `purged IS NULL` flags on the history's HDAs
+and datasets to `FALSE` (Galaxy's `purge_history_datasets` and `user_can_purge`
+check `FALSE` strictly and would otherwise skip them), enqueues the same
+`purge_history_datasets` celery task that `HistoryManager.purge()` dispatches —
+marking HDAs and HDCAs deleted+purged, removing the dataset files from the
+object store and recalculating the user's quota — then marks the history itself
+deleted+purged in SQL and commits per history. The task is enqueued on
 Galaxy's celery broker (`GALAXY_BROKER_URL`, the vaulted
 `amqp_internal_connection` from `group_vars/gxconfig.yml`) with
 `preserve_owner_update_time=true`, matching Galaxy's own admin-purge
@@ -39,13 +41,14 @@ jobs, and no dependency on the API being able to list another user's
 histories (it cannot — the admin index search matches usernames only).
 
 Stage 3 also removes the account's **credentials and session data**
-(API keys, OIDC tokens, password-reset tokens, `galaxy_session` rows — the
-sessions store IP addresses), which Galaxy's own purge leaves in place. The
-session rows are detached first (`job`, `event` and `user_action` reference
-them via NO ACTION foreign keys, so the `session_id` columns are nulled
-before deletion), then everything is deleted per user. This step is
-idempotent and runs for every stage-3 candidate, including accounts whose
-histories were already purged by an earlier run.
+(API keys, OIDC tokens, password-reset tokens, `activation_token`, and
+`galaxy_session` rows — the sessions store IP addresses), which Galaxy's own
+purge leaves in place. The session rows are detached first (`job`, `event` and
+`user_action` reference them via NO ACTION foreign keys, so the `session_id`
+columns are nulled before deletion), then everything is deleted per user.
+Stage 3 queries only accounts with pending histories or credentials, so
+already-purged accounts drop out and never starve new candidates under
+`--limit`.
 
 ## Pipeline
 
@@ -135,23 +138,30 @@ flowchart TD
 
     P2 --> P3
 
-    subgraph P3 ["Pass 3 — pseudonymisation (only deactivated ≥ 6 months AND inactive ≥ 10 years)"]
-        C1["filter: deactivated ≥ 6 months AND<br/>last_activity ≥ 10 years old"] --> C2["DELETE /api/users/id (if needed)<br/>then DELETE ?purge=true<br/>(Galaxy pseudonymises: email/username → hashes,<br/>roles/addresses redacted, row remains)<br/>+ clear the PBKDF2 password hash in SQL<br/>ledger: pseudonymised"]
+    subgraph P3 ["Pass 3 — pseudonymisation (only deactivated ≥ 6 months, all histories purged, AND inactive ≥ 10 years)"]
+        C1["filter: deactivated ≥ 6 months, no unpurged<br/>histories, AND last_activity ≥ 10 years old"] --> C2["DELETE /api/users/id (if needed)<br/>then DELETE ?purge=true<br/>(Galaxy pseudonymises: email/username → hashes,<br/>roles/addresses redacted, row remains)<br/>+ clear PBKDF2 password hash & any remaining credentials<br/>ledger: pseudonymised"]
     end
 
     P3 --> LEDGER[(ledger CSV<br/>+ maillog/DSN bounce tracking)]
 ```
 
-Activity is measured as the most recent of web session (`last_action`), job
-run (`job.update_time`), or history edit (`history.update_time` — covers
-API-key/MCP-only users who make metadata-only changes without creating
-sessions or jobs). Admin accounts listed in `gdpr_retention_admin_emails`
-are excluded from all stages. Stage 4 anchors on the **deactivation
-timestamp** (`galaxy_user.update_time`, bumped by the stage-2 API DELETE and
-untouched afterwards): stage 3 deletes the session rows, so the
-session-based signal is gone by then, and falling back to registration time
-would fire stage 4 early for old accounts. Job rows that finish after
-deactivation can still extend the window.
+Activity is measured via short-circuiting `NOT EXISTS` checks (avoiding
+multi-table Cartesian joins on active power users) as the most recent of web
+session (`last_action`), job run (`job.update_time`), or history edit
+(`history.update_time` — covers API-key/MCP-only users who make metadata-only
+changes without creating sessions or jobs). Notice lookups also check
+`expiration_time` so expired notices are ignored even if Galaxy's daily cleanup
+task hasn't run yet, and `--stages 1` / `--stages 2` filter on notice presence
+so capped waves never starve on already-notified accounts. Admin accounts listed
+in `gdpr_retention_admin_emails` are excluded case-insensitively from all
+stages. Stage 4 anchors on the **deactivation timestamp**
+(`galaxy_user.update_time`, bumped by the stage-2 API DELETE and untouched
+afterwards): stage 3 deletes the session rows, so the session-based signal is
+gone by then, and falling back to registration time would fire stage 4 early
+for old accounts. Job rows that finish after deactivation can still extend the
+window, and stage 4 requires all histories to be purged first so `--limit` can
+never let stage 4 overtake stage 3. Encoded user IDs are resolved lazily per
+candidate via `?f_email=` rather than dumping the entire user table.
 
 ## Dry run and rollout
 

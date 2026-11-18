@@ -84,8 +84,8 @@ DEACTIVATION_BODY    = ("Dear Galaxy community, ... your account has been "
                         "unanswered notice. Your data will be removed after "
                         "6 months; contact us to reactivate. (template from issue #1126)")
 
-API_URL = os.environ["GALAXY_API_URL"]
-API_KEY = os.environ["GALAXY_ADMIN_API_KEY"]
+API_URL = os.environ.get("GALAXY_API_URL", "").rstrip("/")
+API_KEY = os.environ.get("GALAXY_ADMIN_API_KEY", "")
 # Optional: when unset, psycopg2 uses the libpq defaults — local unix socket,
 # OS user as DB user and database name. On Galaxy hosts the 'galaxy' user can
 # connect that way (peer auth / ~/.pgpass), so no credentials go on the
@@ -103,7 +103,7 @@ BROKER_URL = os.environ.get("GALAXY_BROKER_URL", "")
 STATEMENT_TIMEOUT = int(os.environ.get("GDPR_STATEMENT_TIMEOUT", "600000"))
 
 ADMIN_EMAILS = sorted(
-    e for e in os.environ.get("GDPR_ADMIN_EMAILS", "").split(",") if e.strip()
+    e.strip().lower() for e in os.environ.get("GDPR_ADMIN_EMAILS", "").split(",") if e.strip()
 )
 
 # NB: the [Galaxy bulk] tag routes this email through the paced 'bulk'
@@ -126,37 +126,28 @@ def api(method, path, **kwargs):
     return r.json() if r.content else None
 
 
-def build_email_id_map():
-    """API paths and payloads require Galaxy *encoded* ids, while our SQL yields
-    numeric ones. Resolve the mapping via the admin users index (paginated).
-    NB: the default index excludes deleted users; stage 4 can target them
-    (deactivated shells), so the deleted index is merged in as well."""
-    out, offset = {}, 0
+def lookup_encoded_id(email, deleted=False):
+    """Resolve a user's Galaxy *encoded* id by exact case-insensitive email.
+    Uses f_email filtering on the admin users index rather than loading the
+    entire user table into memory; returns None if not found."""
+    path = "/api/users/deleted" if deleted else "/api/users"
+    target = email.lower()
+    offset, page_size = 0, 100
     while True:
-        page = api("GET", "/api/users", params={"limit": 1000, "offset": offset})
+        page = api("GET", path, params={"f_email": email, "limit": page_size, "offset": offset})
         if not page:
-            break
+            return None
         for u in page:
-            out[u["email"].lower()] = u["id"]
-        if len(page) < 1000:
-            break
-        offset += 1000
-    offset = 0
-    while True:
-        page = api("GET", "/api/users/deleted", params={"limit": 1000, "offset": offset})
-        if not page:
-            break
-        for u in page:
-            out[u["email"].lower()] = u["id"]
-        if len(page) < 1000:
-            break
-        offset += 1000
-    return out
+            if u["email"].lower() == target:
+                return u["id"]
+        if len(page) < page_size:
+            return None
+        offset += page_size
 
 
-def send_notice(db, encoded_id, user_id):
+def send_notice(encoded_id):
     expires = utcnow() + NOTICE_EXPIRATION
-    resp = api("POST", "/api/notifications", json={
+    return api("POST", "/api/notifications", json={
         "recipients": {"user_ids": [encoded_id]},
         "notification": {
             "source": NOTICE_SOURCE,
@@ -171,10 +162,9 @@ def send_notice(db, encoded_id, user_id):
             },
         },
     })
-    return resp
 
 
-def send_deactivation_notice(db, encoded_id):
+def send_deactivation_notice(encoded_id):
     """Immediate follow-up to a successful DELETE /api/users (HTTP 204)."""
     expires = utcnow() + NOTICE_EXPIRATION
     return api("POST", "/api/notifications", json={
@@ -196,16 +186,30 @@ def send_deactivation_notice(db, encoded_id):
 
 # --- SQL --------------------------------------------------------------------------
 
+ACTIVE_NOTICE_SUBQUERY = """
+    SELECT 1 FROM user_notification_association una
+    JOIN notification n ON n.id = una.notification_id
+    WHERE una.user_id = u.id
+      AND n.source = %(notice_source)s
+      AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
+"""
+
 ACTIVE_USERS_SQL = """
-    WITH activity AS (
-        SELECT u.id, u.email, u.username, u.create_time,
-               COALESCE(MAX(s.last_action), u.create_time) AS last_session,
-               MAX(j.update_time) AS last_job,
-               MAX(h.update_time) AS last_history
+    -- Uses short-circuiting NOT EXISTS per signal instead of joining three
+    -- 1-to-many tables together (which would cause a Cartesian explosion on
+    -- active power users). Correlated MAX() runs only on the inactive subset.
+    WITH candidates AS (
+        SELECT u.id, u.email, u.username,
+               GREATEST(
+                   COALESCE(u.create_time, '1970-01-01'::timestamp),
+                   (SELECT MAX(COALESCE(s.last_action, s.update_time))
+                      FROM galaxy_session s WHERE s.user_id = u.id),
+                   (SELECT MAX(j.update_time)
+                      FROM job j WHERE j.user_id = u.id),
+                   (SELECT MAX(h.update_time)
+                      FROM history h WHERE h.user_id = u.id)
+               ) AS last_activity
         FROM galaxy_user u
-        LEFT JOIN galaxy_session s ON s.user_id = u.id
-        LEFT JOIN job j ON j.user_id = u.id          -- ix_job_user_id
-        LEFT JOIN history h ON h.user_id = u.id      -- ix_history_user_id
         WHERE u.deleted = FALSE
           AND u.purged  = FALSE
           AND u.active = TRUE       -- activated accounts only; 'active' is the
@@ -214,17 +218,30 @@ ACTIVE_USERS_SQL = """
                                     -- Never-activated ghost registrations are
                                     -- excluded here (no data, likely invalid
                                     -- addresses) and need a separate policy.
-          AND u.email != ALL(%(admin_emails)s)
-        GROUP BY u.id
+          AND lower(u.email) != ALL(%(admin_emails)s)
+          AND COALESCE(u.create_time, '1970-01-01'::timestamp)
+                  < (now() AT TIME ZONE 'utc') - %(inactivity)s
+          AND NOT EXISTS (
+              SELECT 1 FROM galaxy_session s
+              WHERE s.user_id = u.id
+                AND COALESCE(s.last_action, s.update_time)
+                        >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM job j
+              WHERE j.user_id = u.id
+                AND j.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM history h
+              WHERE h.user_id = u.id
+                AND h.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+          )
+          {notice_filter}
     )
-    SELECT id, email, username,
-           GREATEST(last_session, COALESCE(last_job, last_session),
-                    last_history) AS last_activity
-    FROM activity
-    WHERE GREATEST(last_session, COALESCE(last_job, last_session),
-                   last_history)
-              < (now() AT TIME ZONE 'utc') - %(inactivity)s
-    ORDER BY last_activity
+    SELECT id, email, username, last_activity
+    FROM candidates
+    ORDER BY last_activity, id
     LIMIT %(limit)s
     -- NB: no upper bound: accounts inactive >= 10 years are NOT excluded here.
     -- They enter the notice track like everyone else (email first), then flow
@@ -244,6 +261,7 @@ LATEST_NOTICE_SQL = """
     JOIN notification n ON n.id = una.notification_id
     WHERE una.user_id = %(user_id)s
       AND n.source = %(source)s
+      AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
     ORDER BY n.create_time DESC
     LIMIT 1
 """
@@ -253,7 +271,17 @@ DEACTIVATED_CANDIDATES_SQL = """
     FROM galaxy_user u
     WHERE u.deleted = TRUE
       AND u.purged  = FALSE
+      AND lower(u.email) != ALL(%(admin_emails)s)
       AND u.update_time < (now() AT TIME ZONE 'utc') - %(window)s
+      AND (
+          EXISTS (SELECT 1 FROM history h WHERE h.user_id = u.id AND h.purged IS NOT TRUE)
+          OR EXISTS (SELECT 1 FROM galaxy_session s WHERE s.user_id = u.id)
+          OR EXISTS (SELECT 1 FROM api_keys k WHERE k.user_id = u.id)
+          OR EXISTS (SELECT 1 FROM oidc_user_authnz_tokens o WHERE o.user_id = u.id)
+          OR EXISTS (SELECT 1 FROM password_reset_token p WHERE p.user_id = u.id)
+          OR u.activation_token IS NOT NULL
+      )
+    ORDER BY u.update_time, u.id
     LIMIT %(limit)s
 """
 
@@ -266,30 +294,48 @@ PURGE_CANDIDATES_SQL = """
     -- recalculation is raw SQL, the history purge passes
     -- preserve_owner_update_time=True). Job rows that finish after
     -- deactivation can still extend the window via GREATEST.
-    WITH activity AS (
-        SELECT u.id, u.email, u.deleted, u.update_time AS deactivated_at,
-               MAX(s.last_action) AS last_session,
-               MAX(j.update_time) AS last_job
+    -- Stage 4 also requires that stage 3 has already purged all histories, so
+    -- --limit can never let stage 4 overtake stage 3 and orphan dataset files.
+    WITH candidates AS (
+        SELECT u.id, u.email, u.deleted,
+               GREATEST(
+                   u.update_time,
+                   (SELECT MAX(COALESCE(s.last_action, s.update_time))
+                      FROM galaxy_session s WHERE s.user_id = u.id),
+                   (SELECT MAX(j.update_time)
+                      FROM job j WHERE j.user_id = u.id)
+               ) AS last_activity
         FROM galaxy_user u
-        LEFT JOIN galaxy_session s ON s.user_id = u.id
-        LEFT JOIN job j ON j.user_id = u.id          -- ix_job_user_id
         WHERE u.deleted = TRUE                        -- only deactivated accounts:
           AND u.purged  = FALSE                       -- active ones first flow through
                                                         -- stage 1 (notice) -> 2 (deactivate)
                                                         -- -> 3 (data delete), never
                                                         -- pseudonymised without having
                                                         -- received a notice
+          AND lower(u.email) != ALL(%(admin_emails)s)
           -- the 6-month data-retention window after deactivation must have
           -- elapsed before the account record itself is pseudonymised
           AND u.update_time < (now() AT TIME ZONE 'utc') - %(stage3_window)s
-          AND u.email != ALL(%(admin_emails)s)
-        GROUP BY u.id
+          AND u.update_time < (now() AT TIME ZONE 'utc') - %(window)s
+          AND NOT EXISTS (
+              SELECT 1 FROM history h
+              WHERE h.user_id = u.id AND h.purged IS NOT TRUE
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM galaxy_session s
+              WHERE s.user_id = u.id
+                AND COALESCE(s.last_action, s.update_time)
+                        >= (now() AT TIME ZONE 'utc') - %(window)s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM job j
+              WHERE j.user_id = u.id
+                AND j.update_time >= (now() AT TIME ZONE 'utc') - %(window)s
+          )
     )
-    SELECT id, email, deleted,
-           GREATEST(last_session, last_job, deactivated_at) AS last_activity
-    FROM activity
-    WHERE GREATEST(last_session, last_job, deactivated_at)
-              < (now() AT TIME ZONE 'utc') - %(window)s
+    SELECT id, email, deleted, last_activity
+    FROM candidates
+    ORDER BY last_activity, id
     LIMIT %(limit)s
 """
 
@@ -383,10 +429,15 @@ def purge_user_data(db, user_id):
     index cannot list another user's histories, and the `user:` search filter
     matches usernames only). For each history not yet purged:
 
-    1. enqueue Galaxy's purge_history_datasets celery task (files, HDCAs,
+    1. normalize any legacy NULL `purged` flags on its HDAs/datasets to FALSE
+       (Galaxy's purge_history_datasets uses `purged == false()` and
+       `user_can_purge` checks `purged is False`, so NULL rows would be
+       silently skipped),
+    2. enqueue Galaxy's purge_history_datasets celery task (files, HDCAs,
        quota — see enqueue_history_purge), then
-    2. mark the history itself deleted+purged in SQL, exactly what
-       HistoryManager.purge() does synchronously before dispatching the task.
+    3. mark the history itself deleted+purged in SQL and commit per history
+       (mirrors HistoryManager.purge() and prevents partial-run drift if a
+       later history fails on the broker).
 
     Returns the number of histories processed."""
     with db.cursor() as cur:
@@ -398,13 +449,27 @@ def purge_user_data(db, user_id):
         )
         history_ids = [row[0] for row in cur.fetchall()]
     for history_id in history_ids:
+        with db.cursor() as cur:
+            cur.execute(
+                """UPDATE dataset SET purged = FALSE
+                    WHERE purged IS NULL
+                      AND id IN (SELECT dataset_id FROM history_dataset_association
+                                 WHERE history_id = %s)""",
+                (history_id,),
+            )
+            cur.execute(
+                """UPDATE history_dataset_association SET purged = FALSE
+                    WHERE history_id = %s AND purged IS NULL""",
+                (history_id,),
+            )
+        db.commit()
         enqueue_history_purge(history_id, user_id)
         with db.cursor() as cur:
             cur.execute(
                 "UPDATE history SET deleted = TRUE, purged = TRUE WHERE id = %s",
                 (history_id,),
             )
-    db.commit()
+        db.commit()
     return len(history_ids)
 
 
@@ -412,7 +477,8 @@ CREDENTIAL_COUNT_SQL = """
     SELECT (SELECT COUNT(*) FROM galaxy_session WHERE user_id = %(uid)s),
            (SELECT COUNT(*) FROM api_keys WHERE user_id = %(uid)s),
            (SELECT COUNT(*) FROM oidc_user_authnz_tokens WHERE user_id = %(uid)s),
-           (SELECT COUNT(*) FROM password_reset_token WHERE user_id = %(uid)s)
+           (SELECT COUNT(*) FROM password_reset_token WHERE user_id = %(uid)s),
+           (SELECT COUNT(*) FROM galaxy_user WHERE id = %(uid)s AND activation_token IS NOT NULL)
 """
 
 
@@ -420,9 +486,10 @@ def user_credential_counts(db, user_id):
     """Dry-run preview of purge_user_credentials."""
     with db.cursor() as cur:
         cur.execute(CREDENTIAL_COUNT_SQL, {"uid": user_id})
-        sessions, keys, oidc, resets = cur.fetchone()
+        sessions, keys, oidc, resets, act_tokens = cur.fetchone()
     return {"sessions": sessions, "api_keys": keys,
-            "oidc_tokens": oidc, "password_reset_tokens": resets}
+            "oidc_tokens": oidc, "password_reset_tokens": resets,
+            "activation_tokens": act_tokens}
 
 
 def purge_user_credentials(db, user_id):
@@ -468,9 +535,15 @@ def purge_user_credentials(db, user_id):
         oidc = cur.rowcount
         cur.execute("DELETE FROM password_reset_token WHERE user_id = %s", (user_id,))
         resets = cur.rowcount
+        cur.execute(
+            "UPDATE galaxy_user SET activation_token = NULL WHERE id = %s AND activation_token IS NOT NULL",
+            (user_id,),
+        )
+        act_tokens = cur.rowcount
     db.commit()
     return {"sessions": sessions, "api_keys": keys,
-            "oidc_tokens": oidc, "password_reset_tokens": resets}
+            "oidc_tokens": oidc, "password_reset_tokens": resets,
+            "activation_tokens": act_tokens}
 
 
 def purge_user_record(encoded_id, already_deleted):
@@ -502,9 +575,14 @@ def main():
                          "First production wave: --stages 1 --limit 100")
     args = ap.parse_args()
 
+    if args.limit <= 0:
+        ap.error("--limit must be positive")
     stages = {int(s) for s in args.stages.split(",") if s.strip()}
-    if not stages <= {1, 2, 3, 4}:
-        ap.error(f"unknown stages in --stages: {sorted(stages - {1, 2, 3, 4})}")
+    if not stages or not stages <= {1, 2, 3, 4}:
+        ap.error(f"invalid --stages: {args.stages!r} (expected subset of 1,2,3,4)")
+    if not args.dry_run and (stages & {1, 2, 4}):
+        if not API_URL or not API_KEY:
+            ap.error("GALAXY_API_URL and GALAXY_ADMIN_API_KEY are required for stages 1, 2, 4")
 
     db = psycopg2.connect(DB_DSN)
     if args.dry_run:
@@ -513,7 +591,6 @@ def main():
         db.set_session(readonly=True)
     with db.cursor() as cur:
         cur.execute("SET statement_timeout = %s", (STATEMENT_TIMEOUT,))
-    idmap = {} if args.dry_run else build_email_id_map()
 
     # dry-run must not even create the ledger file
     ledger = ledger_fh = None
@@ -535,22 +612,28 @@ def main():
     planned = {"notified": 0, "deactivated": 0, "data_deleted": 0,
                "purged": 0, "skipped": 0, "errors": 0}
 
-    # Pass 1 — active users: notify (stage 1) or deactivate (stage 2)
-    if stages & {1, 2}:
-        with db.cursor() as cur:
-            cur.execute(ACTIVE_USERS_SQL, {
-                "admin_emails": ADMIN_EMAILS,
-                "inactivity": STAGE1_INACTIVITY,
-                "limit": args.limit,
-            })
-            for uid, email, username, last_activity in cur.fetchall():
-                notice_time, notice_via = latest_notice_time(db, uid)
-                came_back = notice_time and last_activity > notice_time
-
+    try:
+        # Pass 1 — active users: notify (stage 1) or deactivate (stage 2)
+        if stages & {1, 2}:
+            if stages == {1}:
+                notice_filter = f"AND NOT EXISTS ({ACTIVE_NOTICE_SUBQUERY})"
+            elif stages == {2}:
+                notice_filter = f"AND EXISTS ({ACTIVE_NOTICE_SUBQUERY})"
+            else:
+                notice_filter = ""
+            with db.cursor() as cur:
+                cur.execute(ACTIVE_USERS_SQL.format(notice_filter=notice_filter), {
+                    "admin_emails": ADMIN_EMAILS,
+                    "inactivity": STAGE1_INACTIVITY,
+                    "notice_source": NOTICE_SOURCE,
+                    "limit": args.limit,
+                })
+                rows = cur.fetchall()
+            for uid, email, username, last_activity in rows:
                 try:
-                    enc = idmap.get(email.lower())
-                    if not args.dry_run and not enc:
-                        raise RuntimeError(f"no encoded id for {email}")
+                    notice_time, notice_via = latest_notice_time(db, uid)
+                    came_back = notice_time and last_activity > notice_time
+
                     if notice_time is None:
                         if 1 not in stages:
                             print(f"SKIP   user {uid} ({email}) stage 1 disabled")
@@ -558,7 +641,10 @@ def main():
                             continue
                         print(f"STAGE1 notify    user {uid} ({email}) last_activity={last_activity}")
                         if not args.dry_run:
-                            send_notice(db, enc, uid)
+                            enc = lookup_encoded_id(email, deleted=False)
+                            if not enc:
+                                raise RuntimeError(f"no encoded id for {email}")
+                            send_notice(enc)
                         act(uid, "notified")
                         planned["notified"] += 1
                     elif came_back:
@@ -576,30 +662,46 @@ def main():
                             continue
                         print(f"STAGE2 deactivate user {uid} ({email}) notice={notice_time} via={notice_via}")
                         if not args.dry_run:
+                            enc = lookup_encoded_id(email, deleted=False)
+                            if not enc:
+                                raise RuntimeError(f"no encoded id for {email}")
                             deactivate_user(enc)               # DELETE -> HTTP 204
-                            # email the user immediately: they can no longer
-                            # log in, so this is the only channel that reaches
-                            # them; a failure here is logged but the
-                            # deactivation itself is already done
-                            send_deactivation_notice(db, enc)
                         act(uid, "deactivated")
                         planned["deactivated"] += 1
+                        if not args.dry_run:
+                            # email the user immediately: they can no longer
+                            # log in, so this is the only channel that reaches
+                            # them; a failure here is logged as a warning but
+                            # the deactivation itself is already done & recorded
+                            try:
+                                send_deactivation_notice(enc)
+                            except Exception as mail_err:
+                                print(f"WARN   user {uid} ({email}) deactivated, "
+                                      f"deactivation email failed: {mail_err}", file=sys.stderr)
+                                act(uid, f"warn_deactivation_email: {type(mail_err).__name__}")
                     else:
                         print(f"SKIP   user {uid} ({email}) notice {notice_time} within grace")
                         planned["skipped"] += 1
                 except Exception as e:
-                    # one failing user must not abort the whole run
+                    # one failing user must not abort the whole run or poison
+                    # the psycopg2 transaction for subsequent users
+                    db.rollback()
                     print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
                     act(uid, f"error: {type(e).__name__}")
                     planned["errors"] += 1
 
-    # Pass 2 — deactivated accounts: purge their data through Galaxy's own
-    # purge machinery (purge_history_datasets celery task), keep the account
-    # shell (stage 3)
-    if 3 in stages:
-        with db.cursor() as cur:
-            cur.execute(DEACTIVATED_CANDIDATES_SQL, {"window": STAGE3_DATA_DELETE, "limit": args.limit})
-            for uid, email, deactivated_at in cur.fetchall():
+        # Pass 2 — deactivated accounts: purge their data through Galaxy's own
+        # purge machinery (purge_history_datasets celery task), keep the account
+        # shell (stage 3)
+        if 3 in stages:
+            with db.cursor() as cur:
+                cur.execute(DEACTIVATED_CANDIDATES_SQL, {
+                    "admin_emails": ADMIN_EMAILS,
+                    "window": STAGE3_DATA_DELETE,
+                    "limit": args.limit,
+                })
+                rows = cur.fetchall()
+            for uid, email, deactivated_at in rows:
                 try:
                     n_hist, n_datasets = user_pending_data_counts(db, uid)
                     if n_hist == 0:
@@ -627,26 +729,28 @@ def main():
                     if cred_str:
                         print(f"       -> credentials removed: {cred_str}")
                 except Exception as e:
+                    db.rollback()
                     print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
                     act(uid, f"error: {type(e).__name__}")
                     planned["errors"] += 1
 
-    # Pass 3 — account record pseudonymisation after 10 years (stage 4)
-    if 4 in stages:
-        with db.cursor() as cur:
-            cur.execute(PURGE_CANDIDATES_SQL, {
-                "admin_emails": ADMIN_EMAILS,
-                "window": STAGE4_PURGE,
-                "stage3_window": STAGE3_DATA_DELETE,
-                "limit": args.limit,
-            })
-            for uid, email, deleted, last_activity in cur.fetchall():
+        # Pass 3 — account record pseudonymisation after 10 years (stage 4)
+        if 4 in stages:
+            with db.cursor() as cur:
+                cur.execute(PURGE_CANDIDATES_SQL, {
+                    "admin_emails": ADMIN_EMAILS,
+                    "window": STAGE4_PURGE,
+                    "stage3_window": STAGE3_DATA_DELETE,
+                    "limit": args.limit,
+                })
+                rows = cur.fetchall()
+            for uid, email, deleted, last_activity in rows:
                 try:
                     print(f"STAGE4 pseudonymise user {uid} ({email}) last_activity={last_activity}")
-                    enc = idmap.get(email.lower())
-                    if not args.dry_run and not enc:
-                        raise RuntimeError(f"no encoded id for {email}")
                     if not args.dry_run:
+                        enc = lookup_encoded_id(email, deleted=deleted)
+                        if not enc:
+                            raise RuntimeError(f"no encoded id for {email}")
                         purge_user_record(enc, deleted)
                         # Galaxy's purge leaves the PBKDF2 password hash on
                         # the pseudonymised row (verified against 26.1): it
@@ -655,14 +759,20 @@ def main():
                         # column is NOT NULL, '' is the minimal placeholder.
                         with db.cursor() as cur:
                             cur.execute("UPDATE galaxy_user SET password = '' WHERE id = %s", (uid,))
+                        purge_user_credentials(db, uid)
                     act(uid, "pseudonymised")
                     planned["purged"] += 1
                 except Exception as e:
+                    db.rollback()
                     print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
                     act(uid, f"error: {type(e).__name__}")
                     planned["errors"] += 1
 
-    db.commit()
+        db.commit()
+    finally:
+        if ledger_fh is not None:
+            ledger_fh.close()
+        db.close()
 
     if args.dry_run:
         est = dt.timedelta(seconds=planned["notified"] * BULK_RATE_DELAY)
