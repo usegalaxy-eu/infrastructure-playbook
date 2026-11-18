@@ -5,6 +5,7 @@
   become_user: root
   vars_files:
     - secret_group_vars/all.yml
+    - secret_group_vars/db-main.yml # postgres_pass for the GDPR retention pipeline
   pre_tasks:
     - name: Install EPEL-release
       ansible.builtin.package:
@@ -25,3 +26,4 @@
         - 587/tcp  # postfix submission (galaxy -> relay -> upstream smtp)
   roles:
     - usegalaxy_eu.postfix-relay
+    - usegalaxy_eu.gdpr_retention # GDPR/ToS data retention pipeline (issue #1126)

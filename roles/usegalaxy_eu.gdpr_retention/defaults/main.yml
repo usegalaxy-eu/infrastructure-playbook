@@ -1,0 +1,57 @@
+---
+# Role: usegalaxy_eu.gdpr_retention
+# Runs on the dedicated postfix relay host (postfix.bi.privat).
+
+# Home for everything: script, ledger, .pgpass
+gdpr_retention_home: /opt/gdpr
+gdpr_retention_script_path: "{{ gdpr_retention_home }}/gdpr_retention.py"
+gdpr_retention_ledger_dir: "{{ gdpr_retention_home }}/ledger"
+gdpr_retention_pgpass_path: "{{ gdpr_retention_home }}/.pgpass"
+
+# Dedicated service account (no 'galaxy' user exists on the relay host)
+gdpr_retention_user: gdpr
+gdpr_retention_group: gdpr
+
+# uv manages the script's dependencies (PEP 723 inline metadata:
+# psycopg2-binary, requests) — no system python packages needed.
+gdpr_retention_uv_path: /usr/local/bin/uv
+gdpr_retention_uv_cache_dir: "{{ gdpr_retention_home }}/.uv-cache"
+# Pin a release instead of 'latest' for reproducible deployments.
+gdpr_retention_uv_url: "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-gnu.tar.gz"
+
+# Galaxy API target and credentials. The key defaults to the vaulted
+# maintenance admin key (same one the walle role uses).
+gdpr_retention_api_url: https://usegalaxy.eu
+gdpr_retention_api_key: "{{ admin_api_key_maintenance }}"
+
+# Admin accounts excluded from all stages. Set to real addresses in
+# secret/group vars; empty disables the exclusion.
+gdpr_retention_admin_emails: []
+
+# Database connection: the script uses libpq defaults, so the deployed
+# .pgpass file plus these env vars (exported by the cron job) are enough.
+# Requires secret_group_vars/db-main.yml to be loaded by the playbook
+# (provides postgres_pass).
+gdpr_retention_db_host: sn11.galaxyproject.eu
+gdpr_retention_db_port: 5432
+gdpr_retention_db_user: galaxy
+gdpr_retention_db_name: galaxy
+
+# Galaxy celery broker (mirror of galaxy.yml amqp_internal_connection, see
+# group_vars/gxconfig.yml). Stage 3 enqueues Galaxy's own
+# purge_history_datasets task on it; the vaulted rabbitmq_password_galaxy
+# must be in scope (defined alongside the other rabbitmq secrets).
+gdpr_retention_broker_url: "pyamqp://galaxy:{{ rabbitmq_password_galaxy }}@mq.galaxyproject.eu:5671/galaxy?ssl=1"
+
+# Pipeline behaviour
+gdpr_retention_stages: "1,2,3,4"
+gdpr_retention_limit: 500
+
+# Monthly schedule (staggered away from the 1st to avoid month-end jobs)
+gdpr_retention_cron_day: "4"
+gdpr_retention_cron_hour: "3"
+gdpr_retention_cron_minute: "30"
+
+# Extra CLI args (e.g. --dry-run for the first waves) and env overrides
+gdpr_retention_extra_args: ""
+gdpr_retention_extra_env: ""
