@@ -209,22 +209,33 @@ ACTIVE_NOTICE_SUBQUERY = """
 """
 
 ACTIVE_USERS_SQL = """
-    -- Uses short-circuiting NOT EXISTS per signal instead of joining three
-    -- 1-to-many tables together (which would cause a Cartesian explosion on
-    -- active power users). Correlated MAX() runs only on the inactive subset,
-    -- and the latest active notice is fetched via LATERAL only for the final
-    -- LIMIT rows (eliminating N+1 queries).
-    WITH candidates AS (
-        SELECT u.id, u.email, u.username,
-               GREATEST(
-                   COALESCE(u.create_time, '1970-01-01'::timestamp),
-                   (SELECT MAX(COALESCE(s.last_action, s.update_time))
-                      FROM galaxy_session s WHERE s.user_id = u.id),
-                   (SELECT MAX(j.update_time)
-                      FROM job j WHERE j.user_id = u.id),
-                   (SELECT MAX(h.update_time)
-                      FROM history h WHERE h.user_id = u.id)
-               ) AS last_activity
+    -- Uses one range/seq scan per activity table into MATERIALIZED CTEs and a
+    -- hash anti-join against galaxy_user (measured ~2.5 min on usegalaxy.eu vs
+    -- 45+ min for per-user correlated NOT EXISTS). Per-user MAX() and the
+    -- LATERAL notice lookup run only on the final LIMIT rows.
+    WITH recent_job AS MATERIALIZED (
+        SELECT DISTINCT user_id FROM job
+        WHERE user_id IS NOT NULL
+          AND update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+    ),
+    recent_hist AS MATERIALIZED (
+        SELECT DISTINCT user_id FROM history
+        WHERE user_id IS NOT NULL
+          AND update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+    ),
+    recent_sess AS MATERIALIZED (
+        SELECT DISTINCT user_id FROM galaxy_session
+        WHERE user_id IS NOT NULL
+          AND COALESCE(last_action, update_time)
+                  >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+    ),
+    recent_all AS MATERIALIZED (
+        SELECT user_id FROM recent_job
+        UNION SELECT user_id FROM recent_hist
+        UNION SELECT user_id FROM recent_sess
+    ),
+    limited AS (
+        SELECT u.id, u.email, u.username, u.create_time
         FROM galaxy_user u
         WHERE u.deleted = FALSE
           AND u.purged  = FALSE
@@ -238,30 +249,22 @@ ACTIVE_USERS_SQL = """
           AND COALESCE(u.create_time, '1970-01-01'::timestamp)
                   < (now() AT TIME ZONE 'utc') - %(inactivity)s
           AND NOT EXISTS (
-              SELECT 1 FROM galaxy_session s
-              WHERE s.user_id = u.id
-                AND COALESCE(s.last_action, s.update_time)
-                        >= (now() AT TIME ZONE 'utc') - %(inactivity)s
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM job j
-              WHERE j.user_id = u.id
-                AND j.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM history h
-              WHERE h.user_id = u.id
-                AND h.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s
+              SELECT 1 FROM recent_all r WHERE r.user_id = u.id
           )
           {notice_filter}
-    ),
-    limited AS (
-        SELECT id, email, username, last_activity
-        FROM candidates
-        ORDER BY last_activity, id
+        ORDER BY u.create_time, u.id
         LIMIT %(limit)s
     )
-    SELECT l.id, l.email, l.username, l.last_activity,
+    SELECT l.id, l.email, l.username,
+           GREATEST(
+               COALESCE(l.create_time, '1970-01-01'::timestamp),
+               (SELECT MAX(COALESCE(s.last_action, s.update_time))
+                  FROM galaxy_session s WHERE s.user_id = l.id),
+               (SELECT MAX(j.update_time)
+                  FROM job j WHERE j.user_id = l.id),
+               (SELECT MAX(h.update_time)
+                  FROM history h WHERE h.user_id = l.id)
+           ) AS last_activity,
            ln.notice_id, ln.notice_time, ln.una_deleted
     FROM limited l
     LEFT JOIN LATERAL (
@@ -275,7 +278,7 @@ ACTIVE_USERS_SQL = """
         ORDER BY n.create_time DESC
         LIMIT 1
     ) ln ON TRUE
-    ORDER BY l.last_activity, l.id
+    ORDER BY last_activity, l.id
     -- NB: no upper bound: accounts inactive >= 10 years are NOT excluded here.
     -- They enter the notice track like everyone else (email first), then flow
     -- through stage 2/3 and finally stage 4 -- never purged without a notice.

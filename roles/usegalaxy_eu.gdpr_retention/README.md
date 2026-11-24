@@ -146,11 +146,14 @@ flowchart TD
     P3 --> LEDGER[(ledger CSV<br/>+ maillog/DSN bounce tracking)]
 ```
 
-Activity is measured via short-circuiting `NOT EXISTS` checks (avoiding
-multi-table Cartesian joins on active power users) as the most recent of web
-session (`last_action`), job run (`job.update_time`), or history edit
-(`history.update_time` — covers API-key/MCP-only users who make metadata-only
-changes without creating sessions or jobs). Notice lookups also check
+Activity is measured via `MATERIALIZED` CTE range/seq scans + a hash anti-join
+against `galaxy_user` (benchmarked at ~2.5 min on `usegalaxy.eu`, vs 45+ min
+for per-user correlated `NOT EXISTS` on un-composited indexes) as the most
+recent of web session (`last_action`), job run (`job.update_time`), or history
+edit (`history.update_time` — covers API-key/MCP-only users who make
+metadata-only changes without creating sessions or jobs). Per-user `MAX()` and
+the `LATERAL` notice lookup run only on the final `LIMIT` rows. Notice lookups
+also check
 `expiration_time` so expired notices are ignored even if Galaxy's daily cleanup
 task hasn't run yet, and `--stages 1` / `--stages 2` filter on notice presence
 so capped waves never starve on already-notified accounts. Admin accounts listed
