@@ -512,6 +512,9 @@ destinations:
       submit_native_specification: "--partition=genoa --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --time=10:00:00 -J pulsar_3dtrees_j{job.id}"
       singularity_enabled: true
       singularity_command: apptainer
+      # pulsar_base_volumes without CVMFS: the 3Dtrees tools need no reference data, and
+      # /cvmfs/data.galaxyproject.org is not mounted on every NEMO node
+      singularity_volumes: "$job_directory:rw,$tool_directory:ro,$job_directory/outputs:rw,$working_directory:rw"
       # our tools write to /tmp as they can under Docker; Galaxy's Singularity call leaves it read-only
       singularity_run_extra_arguments: "--bind \"$_GALAXY_JOB_TMP_DIR:/tmp\""
       container_override:
