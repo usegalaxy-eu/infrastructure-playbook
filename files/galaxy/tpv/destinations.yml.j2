@@ -537,6 +537,26 @@ destinations:
       submit_native_specification: "--partition=l40s --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --gres=gres/gpu:{int(gpus)} --time=10:00:00 -J pulsar_3dtrees_j{job.id}"
       singularity_run_extra_arguments: "--nv --bind \"$_GALAXY_JOB_TMP_DIR:/tmp\" --bind \"$_GALAXY_JOB_TMP_DIR:/home/datascience\" --bind \"$_GALAXY_JOB_TMP_DIR:/in\""
 
+  pulsar_claix_tpv:
+    inherits: pulsar_default
+    runner: pulsar_eu_claix
+    max_accepted_cores: 16
+    max_accepted_mem: 64
+    min_accepted_gpus: 0
+    max_accepted_gpus: 0
+    env:
+      APPTAINER_CACHEDIR: /hpcwork/wvd26640/pulsar/container_cache
+      SINGULARITY_CACHEDIR: /hpcwork/wvd26640/pulsar/container_cache
+    params:
+      jobs_directory: /hpcwork/wvd26640/pulsar/staging
+      submit_native_specification: "--account=p0030123 --partition=c23ms --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --time=24:00:00 -J pulsar_eu_j{job.id}"
+      singularity_command: apptainer
+      singularity_volumes: "$job_directory:rw,$tool_directory:ro,$job_directory/outputs:rw,$working_directory:rw"
+      singularity_default_container_id: "docker://quay.io/centos/centos:stream9"
+    scheduling:
+      require:
+        - claix-pulsar
+
   #############################
   # LOCAL CONDOR DESTINATIONS #
   #############################
