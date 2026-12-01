@@ -549,7 +549,7 @@ destinations:
       SINGULARITY_CACHEDIR: /hpcwork/wvd26640/pulsar/container_cache
     params:
       jobs_directory: /hpcwork/wvd26640/pulsar/staging
-      submit_native_specification: "--account=p0030123 --partition=c23ms --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --time=24:00:00 -J pulsar_eu_j{job.id}"
+      submit_native_specification: "--account=p0030123 --partition=c25ms --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --time=24:00:00 -J pulsar_eu_j{job.id}"
       singularity_command: apptainer
       singularity_volumes: "$job_directory:rw,$tool_directory:ro,$job_directory/outputs:rw,$working_directory:rw"
       singularity_default_container_id: "docker://quay.io/centos/centos:stream9"
