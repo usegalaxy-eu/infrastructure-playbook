@@ -262,10 +262,18 @@ galaxy_jobconf:
     - id: pulsar_eu_nemo_3dtrees
       load: galaxy.jobs.runners.pulsar:PulsarMQJobRunner
       params:
-        relay_url: "{{ pulsar_nemo_relay_url }}"
+        relay_url: "{{ pulsar_nemo_3dtrees_relay_url }}"
         relay_username: "{{ pulsar_nemo_3dtrees_relay_username }}"
         relay_password: "{{ pulsar_nemo_3dtrees_relay_password }}"
         relay_topic_prefix: "{{ pulsar_nemo_3dtrees_relay_topic_prefix }}"
+        galaxy_url: "https://usegalaxy.eu"
+    - id: pulsar_eu_claix
+      load: galaxy.jobs.runners.pulsar:PulsarMQJobRunner
+      params:
+        relay_url: "{{ pulsar_claix_relay_url }}"
+        relay_username: "{{ pulsar_claix_relay_username }}"
+        relay_password: "{{ pulsar_claix_relay_password }}"
+        relay_topic_prefix: "{{ pulsar_claix_relay_topic_prefix }}"
         galaxy_url: "https://usegalaxy.eu"
 
 
@@ -309,6 +317,9 @@ galaxy_jobconf:
     - type: "destination_user_concurrent_jobs"
       value: "2"
       id: "embedded_pulsar_docker"
+    - type: "destination_user_concurrent_jobs"
+      value: "1"
+      id: "embedded_pulsar_docker_gpu_pxe"
     - type: "output_size"
       value: "'300GB'"
     - type: "registered_user_concurrent_jobs"
