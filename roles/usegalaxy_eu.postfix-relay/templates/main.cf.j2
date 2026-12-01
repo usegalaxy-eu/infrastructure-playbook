@@ -7,7 +7,7 @@ mynetworks = {{ (postfix_mynetworks + postfix_trusted_client_addresses) | unique
 smtpd_banner = $myhostname ESMTP
 
 compatibility_level = 3.6
-smtpd_relay_restrictions = permit_mynetworks, defer_unauth_destination
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
 alias_maps = {{ postfix_database_type }}:/etc/aliases
 alias_database = {{ postfix_database_type }}:/etc/aliases
 

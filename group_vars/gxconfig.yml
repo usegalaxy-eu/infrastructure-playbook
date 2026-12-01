@@ -825,7 +825,8 @@ base_app_main: &BASE_APP_MAIN
 
   smtp_password: null
 
-  # Galaxy uses STARTTLS against the relay (not implicit SSL)
+  # The relay on postfix.bi.privat runs without smtpd TLS on the internal
+  # .bi.privat VLAN (postfix_smtpd_tls_security_level: none); disable implicit SSL.
   smtp_ssl: false
 
   # On the user registration form, users may choose to join a mailing

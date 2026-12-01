@@ -15,13 +15,11 @@
         name: firewalld
         state: started
         enabled: true
-    - name: Configure firewalld to open ports
+    - name: Allow SMTP submission on port 587 from internal network
       ansible.posix.firewalld:
-        port: "{{ item }}"
+        rich_rule: 'rule family="ipv4" source address="10.4.68.0/24" port protocol="tcp" port="587" accept'
         immediate: true
         permanent: true
         state: enabled
-      with_items:
-        - 587/tcp  # postfix submission (galaxy -> relay -> upstream smtp)
   roles:
     - usegalaxy_eu.postfix-relay
