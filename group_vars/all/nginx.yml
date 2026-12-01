@@ -25,6 +25,4 @@ nginx_conf_ssl_prefer_server_ciphers: 'on'
 nginx_conf_ssl_session_cache: shared:SSL:8m
 nginx_conf_ssl_session_timeout: 5m
 nginx_conf_ssl_dhparam: /etc/nginx/ssl/dhparams.pem
-# 1.0.2 otherwise renders empty stapling directives with its default profile.
-# An empty string omits them, as the previous roles did without a trusted CA.
-nginx_conf_ssl_stapling: ''
+nginx_conf_ssl_stapling: ''  # otherwise empty stapling directives are rendered
