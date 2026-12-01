@@ -2,11 +2,12 @@
 # Role: usegalaxy_eu.gdpr_retention
 # Runs on the dedicated postfix relay host (postfix.bi.privat).
 
-# Home for everything: script, ledger, .pgpass
+# Home for everything: script, ledger, .pgpass, systemd EnvironmentFile
 gdpr_retention_home: /opt/gdpr
 gdpr_retention_script_path: "{{ gdpr_retention_home }}/gdpr_retention.py"
 gdpr_retention_ledger_dir: "{{ gdpr_retention_home }}/ledger"
 gdpr_retention_pgpass_path: "{{ gdpr_retention_home }}/.pgpass"
+gdpr_retention_env_file: "{{ gdpr_retention_home }}/gdpr-retention.env"
 
 # Dedicated service account (no 'galaxy' user exists on the relay host)
 gdpr_retention_user: gdpr
@@ -45,13 +46,12 @@ gdpr_retention_broker_url: "pyamqp://galaxy:{{ rabbitmq_password_galaxy }}@mq.ga
 
 # Pipeline behaviour
 gdpr_retention_stages: "1,2,3,4"
-gdpr_retention_limit: 500
+gdpr_retention_log_level: INFO
 
-# Monthly schedule (staggered away from the 1st to avoid month-end jobs)
-gdpr_retention_cron_day: "4"
-gdpr_retention_cron_hour: "3"
-gdpr_retention_cron_minute: "30"
+# Monthly systemd timer schedule (staggered away from the 1st to avoid month-end jobs)
+gdpr_retention_on_calendar: "*-*-04 03:30:00"
+gdpr_retention_timer_enabled: true
 
-# Extra CLI args (e.g. --dry-run for the first waves) and env overrides
+# Extra CLI args (e.g. --dry-run for the first waves) and extra env vars (dict)
 gdpr_retention_extra_args: ""
-gdpr_retention_extra_env: ""
+gdpr_retention_extra_env: {}

@@ -1,0 +1,19 @@
+[Unit]
+Description=UseGalaxy EU GDPR/ToS data retention pipeline (issue #1126)
+After=network-online.target postfix.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ gdpr_retention_user }}
+Group={{ gdpr_retention_group }}
+WorkingDirectory={{ gdpr_retention_home }}
+EnvironmentFile={{ gdpr_retention_env_file }}
+ExecStart={{ gdpr_retention_uv_path }} run --script {{ gdpr_retention_script_path }} --stages {{ gdpr_retention_stages }}{% if gdpr_retention_extra_args %} {{ gdpr_retention_extra_args }}{% endif %}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gdpr-retention
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ gdpr_retention_ledger_dir }} {{ gdpr_retention_uv_cache_dir }}

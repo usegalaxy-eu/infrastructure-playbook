@@ -71,31 +71,48 @@
     GALAXY_API_URL: https://usegalaxy.eu
     GALAXY_ADMIN_API_KEY: prewarm
     GDPR_ADMIN_EMAILS: ""
-    GDPR_LEDGER: /tmp/prewarm-ledger.csv
+    GDPR_LEDGER_DIR: /tmp/prewarm-ledger
     UV_CACHE_DIR: "{{ gdpr_retention_uv_cache_dir }}"
   changed_when: false
   become: true
   become_user: "{{ gdpr_retention_user }}"
 
-- name: Install GDPR retention cron job
+- name: Remove legacy GDPR retention cron job
   ansible.builtin.cron:
     name: GDPR/ToS data retention pipeline (issue #1126)
     user: "{{ gdpr_retention_user }}"
-    minute: "{{ gdpr_retention_cron_minute }}"
-    hour: "{{ gdpr_retention_cron_hour }}"
-    day: "{{ gdpr_retention_cron_day }}"
-    job: >-
-      env {{ gdpr_retention_extra_env }}
-      GALAXY_API_URL="{{ gdpr_retention_api_url }}"
-      GALAXY_ADMIN_API_KEY="{{ gdpr_retention_api_key }}"
-      GDPR_ADMIN_EMAILS="{{ gdpr_retention_admin_emails | join(',') }}"
-      GDPR_LEDGER="{{ gdpr_retention_ledger_dir }}/gdpr_retention.csv"
-      PGHOST="{{ gdpr_retention_db_host }}"
-      PGUSER="{{ gdpr_retention_db_user }}"
-      PGDATABASE="{{ gdpr_retention_db_name }}"
-      PGPASSFILE="{{ gdpr_retention_pgpass_path }}"
-      GALAXY_BROKER_URL="{{ gdpr_retention_broker_url }}"
-      UV_CACHE_DIR="{{ gdpr_retention_uv_cache_dir }}"
-      {{ gdpr_retention_uv_path }} run --script {{ gdpr_retention_script_path }}
-      --stages {{ gdpr_retention_stages }} --limit {{ gdpr_retention_limit }}
-      {{ gdpr_retention_extra_args }}
+    state: absent
+
+- name: Deploy GDPR retention systemd environment file
+  ansible.builtin.template:
+    src: gdpr-retention.env.j2
+    dest: "{{ gdpr_retention_env_file }}"
+    owner: "{{ gdpr_retention_user }}"
+    group: "{{ gdpr_retention_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: Deploy GDPR retention systemd service unit
+  ansible.builtin.template:
+    src: gdpr-retention.service.j2
+    dest: /etc/systemd/system/gdpr-retention.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: gdpr_retention_service_unit
+
+- name: Deploy GDPR retention systemd timer unit
+  ansible.builtin.template:
+    src: gdpr-retention.timer.j2
+    dest: /etc/systemd/system/gdpr-retention.timer
+    owner: root
+    group: root
+    mode: "0644"
+  register: gdpr_retention_timer_unit
+
+- name: Enable and start GDPR retention systemd timer
+  ansible.builtin.systemd:
+    name: gdpr-retention.timer
+    daemon_reload: "{{ gdpr_retention_service_unit.changed or gdpr_retention_timer_unit.changed }}"
+    enabled: "{{ gdpr_retention_timer_enabled }}"
+    state: "{{ 'started' if gdpr_retention_timer_enabled else 'stopped' }}"

@@ -167,14 +167,37 @@ window, and stage 4 requires all histories to be purged first so `--limit` can
 never let stage 4 overtake stage 3. Encoded user IDs are resolved lazily per
 candidate via `?f_email=` rather than dumping the entire user table.
 
+## Logging, audit ledger, and scheduling
+
+Operational logs are written to `stderr` with UTC ISO-8601 timestamps and a
+per-run `run_id`, and captured by `journald` under
+`SyslogIdentifier=gdpr-retention` (`journalctl -u gdpr-retention`).
+By default, operational logs are **PII-free** (logging numeric `user_id` only);
+pass `--log-pii` only for interactive debugging, never in scheduled runs.
+
+Durable audit files are written to the directory configured by
+`GDPR_LEDGER_DIR` (`gdpr_retention_ledger_dir`, default `/opt/gdpr/ledger`):
+
+- `gdpr_retention.csv` — append-only, PII-free per-user audit ledger
+  (`run_id,timestamp_utc,user_id,stage,action,detail`).
+- `runs.jsonl` — append-only per-run summary (1 JSON object per live run:
+  `run_id`, `started_at`, `finished_at`, `duration_seconds`, `stages`,
+  `limit`, `batch_size`, `counts`, `exit_code`).
+
+The pipeline is scheduled by a `systemd` timer (`gdpr-retention.timer` →
+`gdpr-retention.service`, running as the `gdpr` user with credentials isolated
+in a `0600` `EnvironmentFile` at `gdpr_retention_env_file`). The default
+schedule is `gdpr_retention_on_calendar: "*-*-04 03:30:00"` (monthly on the
+4th at 03:30, `Persistent=true`). Set the real admin addresses in
+`gdpr_retention_admin_emails` before enabling it.
+
 ## Dry run and rollout
 
-`--dry-run` classifies users and prints per-stage counts plus the estimated
+`--dry-run` classifies users and logs per-stage counts plus the estimated
 campaign email window (notice count × 30 s), producing no notifications,
-emails, database writes, or ledger rows. It also opens the DB session in
+emails, database writes, or ledger files. It also opens the DB session in
 Postgres-enforced read-only mode (`set_session(readonly=True)`), so even a
-bug cannot mutate production during a dry run. Every applied action is
-appended to the ledger CSV.
+bug cannot mutate production during a dry run.
 
 Suggested rollout:
 
@@ -183,7 +206,7 @@ Suggested rollout:
 sudo -u gdpr env GALAXY_API_URL=https://usegalaxy.eu \
     GALAXY_ADMIN_API_KEY="$GALAXY_ADMIN_API_KEY" \
     GDPR_ADMIN_EMAILS=admin@usegalaxy.eu \
-    GDPR_LEDGER=/opt/gdpr/ledger/gdpr_retention.csv \
+    GDPR_LEDGER_DIR=/opt/gdpr/ledger \
     PGHOST=sn11.galaxyproject.eu PGUSER=galaxy PGDATABASE=galaxy \
     PGPASSFILE=/opt/gdpr/.pgpass \
     UV_CACHE_DIR=/opt/gdpr/.uv-cache \
@@ -192,18 +215,14 @@ sudo -u gdpr env GALAXY_API_URL=https://usegalaxy.eu \
 # 2. first wave: notices only, capped
 ... gdpr_retention.py --stages 1 --limit 100
 
-# 3. inspect the ledger and the postfix bulk queue, then enable the cron
+# 3. inspect the ledger, runs.jsonl, journald, and the postfix bulk queue,
+#    then enable gdpr-retention.timer (gdpr_retention_timer_enabled: true)
+systemctl list-timers gdpr-retention.timer
+journalctl -u gdpr-retention -n 100
 ```
 
 `GDPR_STATEMENT_TIMEOUT` (default 600000 ms) caps every query so a slow
-aggregate cancels visibly instead of loading the DB. Note that dry-run output
-contains the email addresses of inactive accounts (personal data) — keep it
-out of tickets and issues.
-
-The cron job is installed by this role (as the `gdpr` user;
-`gdpr_retention_cron_*` variables, monthly on the 4th at 03:30 by default).
-Set the real admin addresses in `gdpr_retention_admin_emails` (secret/group
-vars) before enabling it.
+aggregate cancels visibly instead of loading the DB.
 
 ## Prerequisites
 

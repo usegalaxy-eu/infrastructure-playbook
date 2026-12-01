@@ -33,8 +33,12 @@ the same paced bulk transport.
 import argparse
 import csv
 import datetime as dt
+import json
+import logging
 import os
 import sys
+import time
+import uuid
 
 import psycopg2
 import requests
@@ -91,7 +95,14 @@ API_KEY = os.environ.get("GALAXY_ADMIN_API_KEY", "")
 # connect that way (peer auth / ~/.pgpass), so no credentials go on the
 # command line or into the environment.
 DB_DSN  = os.environ.get("GALAXY_DB_DSN", "")
-LEDGER  = os.environ.get("GDPR_LEDGER", "/tmp/gdpr_ledger.csv")
+# Durable audit ledger directory (holds gdpr_retention.csv and runs.jsonl).
+# Falls back to the directory of legacy GDPR_LEDGER if only that is set.
+_LEGACY_LEDGER = os.environ.get("GDPR_LEDGER", "")
+LEDGER_DIR = os.environ.get(
+    "GDPR_LEDGER_DIR",
+    os.path.dirname(os.path.abspath(_LEGACY_LEDGER)) if _LEGACY_LEDGER else "/opt/gdpr/ledger",
+)
+LOG_LEVEL = os.environ.get("GDPR_LOG_LEVEL", "INFO").upper()
 # Celery broker of the Galaxy instance (galaxy.yml amqp_internal_connection).
 # Needed for stage 3, which enqueues Galaxy's own purge_history_datasets
 # task; on usegalaxy.eu this is the vaulted rabbitmq_password_galaxy URL.
@@ -101,6 +112,13 @@ BROKER_URL = os.environ.get("GALAXY_BROKER_URL", "")
 # Postgres statement_timeout (ms) for all queries, so a slow aggregate on a
 # large production jobs table cancels visibly instead of loading the DB.
 STATEMENT_TIMEOUT = int(os.environ.get("GDPR_STATEMENT_TIMEOUT", "600000"))
+# Session work_mem for HashAggregate / Hash Anti Join in Stage 1 CTEs, so
+# Postgres keeps the ~50k-90k distinct user_id sets in RAM instead of spilling.
+WORK_MEM = os.environ.get("GDPR_WORK_MEM", "256MB")
+# Above this many active users in a pass, switch from per-email f_email lookups
+# to a single paginated GET /api/users scan (178k users / 1000 = ~178 calls vs
+# 10,000+ individual ILIKE queries).
+BULK_LOOKUP_THRESHOLD = 150
 
 ADMIN_EMAILS = sorted(
     e.strip().lower() for e in os.environ.get("GDPR_ADMIN_EMAILS", "").split(",") if e.strip()
@@ -157,11 +175,60 @@ def lookup_encoded_id(email, deleted=False):
         offset += page_size
 
 
-def send_notice(encoded_id):
+def resolve_encoded_ids(emails, deleted=False):
+    """Map lowercased email -> Galaxy encoded user id for a collection of emails.
+
+    - For deleted users (GET /api/users/deleted returns all matches in one call),
+      a single unfiltered GET fetches the whole map whenever >1 user is needed.
+    - For active users, uses per-email f_email lookups up to
+      BULK_LOOKUP_THRESHOLD, and switches to a paginated GET /api/users scan
+      (limit=1000) above it so large waves avoid N+1 ILIKE queries.
+    """
+    targets = {e.lower() for e in emails}
+    if not targets:
+        return {}
+    if deleted:
+        if len(targets) == 1:
+            e = next(iter(targets))
+            enc = lookup_encoded_id(e, deleted=True)
+            return {e: enc} if enc else {}
+        page = api("GET", "/api/users/deleted") or ()
+        return {u["email"].lower(): u["id"] for u in page if u["email"].lower() in targets}
+    if len(targets) <= BULK_LOOKUP_THRESHOLD:
+        resolved = {}
+        for e in targets:
+            enc = lookup_encoded_id(e, deleted=False)
+            if enc:
+                resolved[e] = enc
+        return resolved
+    resolved = {}
+    offset, page_size = 0, 1000
+    while len(resolved) < len(targets):
+        page = api("GET", "/api/users", params={"limit": page_size, "offset": offset})
+        if not page:
+            break
+        for u in page:
+            em = u["email"].lower()
+            if em in targets:
+                resolved[em] = u["id"]
+        if len(page) < page_size:
+            break
+        offset += page_size
+    return resolved
+
+
+def send_notice_batch(encoded_ids):
+    """Create one Notification row associated with all encoded_ids.
+
+    Galaxy's NotificationManager.send_notification_to_recipients creates one
+    Notification + N UserNotificationAssociation rows in a single transaction,
+    and the background dispatcher still sends an individual email per user
+    inside a per-user try/except loop.
+    """
     now = utcnow()
     expires = now + NOTICE_EXPIRATION
     return api("POST", "/api/notifications", json={
-        "recipients": {"user_ids": [encoded_id]},
+        "recipients": {"user_ids": list(encoded_ids)},
         "notification": {
             "source": NOTICE_SOURCE,
             "category": NOTICE_CATEGORY,
@@ -175,6 +242,10 @@ def send_notice(encoded_id):
             },
         },
     })
+
+
+def send_notice(encoded_id):
+    return send_notice_batch([encoded_id])
 
 
 def send_deactivation_notice(encoded_id):
@@ -208,11 +279,12 @@ ACTIVE_NOTICE_SUBQUERY = """
       AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
 """
 
-ACTIVE_USERS_SQL = """
-    -- Uses one range/seq scan per activity table into MATERIALIZED CTEs and a
-    -- hash anti-join against galaxy_user (measured ~2.5 min on usegalaxy.eu vs
-    -- 45+ min for per-user correlated NOT EXISTS). Per-user MAX() and the
-    -- LATERAL notice lookup run only on the final LIMIT rows.
+STAGE1_USERS_SQL = f"""
+    -- Stage 1 (send inactivity notice): one range/seq scan per activity table
+    -- into MATERIALIZED CTEs and a hash anti-join against galaxy_user
+    -- (measured ~2.2 min on usegalaxy.eu). No per-row MAX() subqueries: the
+    -- anti-join already proves zero activity in the last 365 days, and no
+    -- notice_time comparison is needed when selecting unnotified users.
     WITH recent_job AS MATERIALIZED (
         SELECT DISTINCT user_id FROM job
         WHERE user_id IS NOT NULL
@@ -233,52 +305,27 @@ ACTIVE_USERS_SQL = """
         SELECT user_id FROM recent_job
         UNION SELECT user_id FROM recent_hist
         UNION SELECT user_id FROM recent_sess
-    ),
-    limited AS (
-        SELECT u.id, u.email, u.username, u.create_time
-        FROM galaxy_user u
-        WHERE u.deleted = FALSE
-          AND u.purged  = FALSE
-          AND u.active = TRUE       -- activated accounts only; 'active' is the
-                                    -- email-confirmation flag, NOT a "deleted"
-                                    -- marker (API DELETE does not touch it).
-                                    -- Never-activated ghost registrations are
-                                    -- excluded here (no data, likely invalid
-                                    -- addresses) and need a separate policy.
-          AND lower(u.email) != ALL(%(admin_emails)s)
-          AND COALESCE(u.create_time, '1970-01-01'::timestamp)
-                  < (now() AT TIME ZONE 'utc') - %(inactivity)s
-          AND NOT EXISTS (
-              SELECT 1 FROM recent_all r WHERE r.user_id = u.id
-          )
-          {notice_filter}
-        ORDER BY u.create_time, u.id
-        LIMIT %(limit)s
     )
-    SELECT l.id, l.email, l.username,
-           GREATEST(
-               COALESCE(l.create_time, '1970-01-01'::timestamp),
-               (SELECT MAX(COALESCE(s.last_action, s.update_time))
-                  FROM galaxy_session s WHERE s.user_id = l.id),
-               (SELECT MAX(j.update_time)
-                  FROM job j WHERE j.user_id = l.id),
-               (SELECT MAX(h.update_time)
-                  FROM history h WHERE h.user_id = l.id)
-           ) AS last_activity,
-           ln.notice_id, ln.notice_time, ln.una_deleted
-    FROM limited l
-    LEFT JOIN LATERAL (
-        SELECT n.id AS notice_id, n.create_time AS notice_time,
-               una.deleted AS una_deleted
-        FROM user_notification_association una
-        JOIN notification n ON n.id = una.notification_id
-        WHERE una.user_id = l.id
-          AND n.source = %(notice_source)s
-          AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
-        ORDER BY n.create_time DESC
-        LIMIT 1
-    ) ln ON TRUE
-    ORDER BY last_activity, l.id
+    SELECT u.id, u.email, u.username,
+           COALESCE(u.create_time, '1970-01-01'::timestamp) AS created_at
+    FROM galaxy_user u
+    WHERE u.deleted = FALSE
+      AND u.purged  = FALSE
+      AND u.active = TRUE       -- activated accounts only; 'active' is the
+                                -- email-confirmation flag, NOT a "deleted"
+                                -- marker (API DELETE does not touch it).
+                                -- Never-activated ghost registrations are
+                                -- excluded here (no data, likely invalid
+                                -- addresses) and need a separate policy.
+      AND lower(u.email) != ALL(%(admin_emails)s)
+      AND COALESCE(u.create_time, '1970-01-01'::timestamp)
+              < (now() AT TIME ZONE 'utc') - %(inactivity)s
+      AND NOT EXISTS (
+          SELECT 1 FROM recent_all r WHERE r.user_id = u.id
+      )
+      AND NOT EXISTS ({ACTIVE_NOTICE_SUBQUERY})
+    ORDER BY u.create_time, u.id
+    LIMIT %(limit)s
     -- NB: no upper bound: accounts inactive >= 10 years are NOT excluded here.
     -- They enter the notice track like everyone else (email first), then flow
     -- through stage 2/3 and finally stage 4 -- never purged without a notice.
@@ -289,6 +336,57 @@ ACTIVE_USERS_SQL = """
     -- activity" would email a working user. Deliberately NOT added to
     -- PURGE_CANDIDATES_SQL: our own stage-3 purge writes bump
     -- history.update_time and would reset the stage-4 window.
+"""
+
+STAGE2_USERS_SQL = """
+    -- Stage 2 (deactivate after grace): driven from notification (indexed on
+    -- source) -> user_notification_association -> galaxy_user instead of
+    -- scanning 365 days of job/history/galaxy_session. For each notified user
+    -- past grace, short-circuiting NOT EXISTS checks verify no activity in the
+    -- last 365 days AND no activity after the notice (came_back guard).
+    WITH latest_notice AS (
+        SELECT DISTINCT ON (u.id)
+               u.id, u.email, u.username,
+               n.id AS notice_id, n.create_time AS notice_time,
+               una.deleted AS una_deleted
+        FROM notification n
+        JOIN user_notification_association una ON una.notification_id = n.id
+        JOIN galaxy_user u ON u.id = una.user_id
+        WHERE n.source = %(notice_source)s
+          AND (n.expiration_time IS NULL OR n.expiration_time > (now() AT TIME ZONE 'utc'))
+          AND u.deleted = FALSE
+          AND u.purged  = FALSE
+          AND u.active  = TRUE
+          AND lower(u.email) != ALL(%(admin_emails)s)
+          AND COALESCE(u.create_time, '1970-01-01'::timestamp)
+                  < (now() AT TIME ZONE 'utc') - %(inactivity)s
+        ORDER BY u.id, n.create_time DESC
+    )
+    SELECT ln.id, ln.email, ln.username,
+           ln.notice_id, ln.notice_time, ln.una_deleted
+    FROM latest_notice ln
+    WHERE ln.notice_time <= (now() AT TIME ZONE 'utc') - %(grace)s
+      AND NOT EXISTS (
+          SELECT 1 FROM galaxy_session s
+          WHERE s.user_id = ln.id
+            AND (COALESCE(s.last_action, s.update_time) > ln.notice_time
+                 OR COALESCE(s.last_action, s.update_time)
+                        >= (now() AT TIME ZONE 'utc') - %(inactivity)s)
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM job j
+          WHERE j.user_id = ln.id
+            AND (j.update_time > ln.notice_time
+                 OR j.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s)
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM history h
+          WHERE h.user_id = ln.id
+            AND (h.update_time > ln.notice_time
+                 OR h.update_time >= (now() AT TIME ZONE 'utc') - %(inactivity)s)
+      )
+    ORDER BY ln.notice_time, ln.id
+    LIMIT %(limit)s
 """
 
 UNPURGED_HISTORY_SUBQUERY = """
@@ -350,49 +448,37 @@ PURGE_CANDIDATES_SQL = f"""
     -- would fire stage 4 EARLY for old accounts. u.update_time is bumped by
     -- the stage-2 API DELETE and stays untouched afterwards (stage-3 disk
     -- recalculation is raw SQL, the history purge passes
-    -- preserve_owner_update_time=True). Job rows that finish after
-    -- deactivation can still extend the window via GREATEST.
+    -- preserve_owner_update_time=True). Short-circuiting NOT EXISTS checks
+    -- verify no session or job activity within the 10-year window without
+    -- scanning full history for MAX(), and LIMIT applies directly to the
+    -- ordered candidates.
     -- Stage 4 also requires that stage 3 has already purged all histories/HDAs,
     -- so --limit can never let stage 4 overtake stage 3 and orphan dataset files.
-    WITH candidates AS (
-        SELECT u.id, u.email, u.deleted,
-               GREATEST(
-                   COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp),
-                   (SELECT MAX(COALESCE(s.last_action, s.update_time))
-                      FROM galaxy_session s WHERE s.user_id = u.id),
-                   (SELECT MAX(j.update_time)
-                      FROM job j WHERE j.user_id = u.id)
-               ) AS last_activity
-        FROM galaxy_user u
-        WHERE u.deleted = TRUE                        -- only deactivated accounts:
-          AND u.purged  = FALSE                       -- active ones first flow through
-                                                        -- stage 1 (notice) -> 2 (deactivate)
-                                                        -- -> 3 (data delete), never
-                                                        -- pseudonymised without having
-                                                        -- received a notice
-          AND lower(u.email) != ALL(%(admin_emails)s)
-          -- the 6-month data-retention window after deactivation must have
-          -- elapsed before the account record itself is pseudonymised
-          AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
-                  < (now() AT TIME ZONE 'utc') - %(stage3_window)s
-          AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
-                  < (now() AT TIME ZONE 'utc') - %(window)s
-          AND NOT EXISTS ({UNPURGED_HISTORY_SUBQUERY})
-          AND NOT EXISTS (
-              SELECT 1 FROM galaxy_session s
-              WHERE s.user_id = u.id
-                AND COALESCE(s.last_action, s.update_time)
-                        >= (now() AT TIME ZONE 'utc') - %(window)s
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM job j
-              WHERE j.user_id = u.id
-                AND j.update_time >= (now() AT TIME ZONE 'utc') - %(window)s
-          )
-    )
-    SELECT id, email, deleted, last_activity
-    FROM candidates
-    ORDER BY last_activity, id
+    SELECT u.id, u.email, u.deleted,
+           COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp) AS deactivated_at
+    FROM galaxy_user u
+    WHERE u.deleted = TRUE                        -- only deactivated accounts:
+      AND u.purged  = FALSE                       -- active ones first flow through
+                                                    -- stage 1 (notice) -> 2 (deactivate)
+                                                    -- -> 3 (data delete), never
+                                                    -- pseudonymised without having
+                                                    -- received a notice
+      AND lower(u.email) != ALL(%(admin_emails)s)
+      AND COALESCE(u.update_time, u.create_time, '1970-01-01'::timestamp)
+              < (now() AT TIME ZONE 'utc') - GREATEST(%(stage3_window)s, %(window)s)
+      AND NOT EXISTS ({UNPURGED_HISTORY_SUBQUERY})
+      AND NOT EXISTS (
+          SELECT 1 FROM galaxy_session s
+          WHERE s.user_id = u.id
+            AND COALESCE(s.last_action, s.update_time)
+                    >= (now() AT TIME ZONE 'utc') - %(window)s
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM job j
+          WHERE j.user_id = u.id
+            AND j.update_time >= (now() AT TIME ZONE 'utc') - %(window)s
+      )
+    ORDER BY deactivated_at, u.id
     LIMIT %(limit)s
 """
 
@@ -565,29 +651,95 @@ def purge_user_record(encoded_id, already_deleted):
     return api("DELETE", f"/api/users/{encoded_id}", params={"purge": True})
 
 
+# --- logging & audit helpers --------------------------------------------------------
+
+def setup_logging(run_id, level_name):
+    """Configure UTC structured logging to stderr (captured by journald under systemd)."""
+    level = getattr(logging, level_name.upper(), None)
+    if not isinstance(level, int):
+        raise ValueError(f"invalid log level: {level_name!r}")
+
+    class _RunIdFilter(logging.Filter):
+        def filter(self, record):
+            record.run_id = run_id
+            return True
+
+    formatter = logging.Formatter(
+        fmt="%(asctime)sZ %(levelname)-7s [run=%(run_id)s] %(message)s",
+        datefmt="%Y-%m-%dT%H:%M:%S",
+    )
+    formatter.converter = time.gmtime
+
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(formatter)
+    handler.addFilter(_RunIdFilter())
+
+    log = logging.getLogger("gdpr_retention")
+    log.handlers.clear()
+    log.addHandler(handler)
+    log.setLevel(level)
+    log.propagate = False
+    return log
+
+
 # --- main -----------------------------------------------------------------------------
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true",
-                    help="read-only preview: classify users and print a plan; "
+                    help="read-only preview: classify users and log a plan; "
                          "no notifications, no emails, no DB writes, no ledger")
-    ap.add_argument("--limit", type=int, default=500)
+    ap.add_argument("--limit", type=int, default=None,
+                    help="optional cap on candidates per stage (default: unlimited)")
+    ap.add_argument("--batch-size", type=int, default=200,
+                    help="stage-1 recipients per POST /api/notifications call "
+                         "(default: 200; Galaxy still dispatches individual "
+                         "emails per user)")
     ap.add_argument("--stages", default="1,2,3,4",
                     help="comma-separated subset of pipeline stages to run: "
                          "1=send notices, 2=deactivate after grace, "
                          "3=delete data, 4=pseudonymise records (default: all). "
                          "First production wave: --stages 1 --limit 100")
+    ap.add_argument("--ledger-dir", default=LEDGER_DIR,
+                    help="directory for durable audit files (gdpr_retention.csv, "
+                         "runs.jsonl); defaults to $GDPR_LEDGER_DIR or /opt/gdpr/ledger")
+    ap.add_argument("--log-level", default=LOG_LEVEL,
+                    choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                    help="operational log verbosity (default: $GDPR_LOG_LEVEL or INFO)")
+    ap.add_argument("--log-pii", action="store_true",
+                    help="include user emails in operational logs (debugging only; "
+                         "NEVER enable in scheduled runs or audit logs)")
     args = ap.parse_args()
 
-    if args.limit <= 0:
+    if args.limit is not None and args.limit <= 0:
         ap.error("--limit must be positive")
+    if args.batch_size <= 0:
+        ap.error("--batch-size must be positive")
     stages = {int(s) for s in args.stages.split(",") if s.strip()}
     if not stages or not stages <= {1, 2, 3, 4}:
         ap.error(f"invalid --stages: {args.stages!r} (expected subset of 1,2,3,4)")
     if not args.dry_run and (stages & {1, 2, 4}):
         if not API_URL or not API_KEY:
             ap.error("GALAXY_API_URL and GALAXY_ADMIN_API_KEY are required for stages 1, 2, 4")
+
+    run_id = uuid.uuid4().hex[:12]
+    started_at = utcnow()
+    t_run_start = time.monotonic()
+    log = setup_logging(run_id, args.log_level)
+
+    def ulabel(uid, email):
+        return f"user {uid} ({email})" if args.log_pii else f"user {uid}"
+
+    ledger_dir = os.path.abspath(args.ledger_dir)
+    ledger_csv_path = os.path.join(ledger_dir, "gdpr_retention.csv")
+    runs_jsonl_path = os.path.join(ledger_dir, "runs.jsonl")
+
+    log.info(
+        "RUN_START stages=%s dry_run=%s limit=%s batch_size=%d ledger_dir=%s "
+        "work_mem=%s statement_timeout_ms=%d log_pii=%s",
+        sorted(stages), args.dry_run, args.limit, args.batch_size,
+        ledger_dir, WORK_MEM, STATEMENT_TIMEOUT, args.log_pii,
+    )
 
     db = psycopg2.connect(DB_DSN)
     if args.dry_run:
@@ -596,112 +748,143 @@ def main():
         db.set_session(readonly=True)
     with db.cursor() as cur:
         cur.execute("SET statement_timeout = %s", (STATEMENT_TIMEOUT,))
+        if WORK_MEM:
+            cur.execute("SET work_mem = %s", (WORK_MEM,))
 
-    # dry-run must not even create the ledger file
+    # dry-run must not even create the ledger directory or files
     ledger = ledger_fh = None
     if not args.dry_run:
-        ledger_dir = os.path.dirname(os.path.abspath(LEDGER))
-        if ledger_dir:
-            os.makedirs(ledger_dir, exist_ok=True)
-        ledger_exists = os.path.exists(LEDGER)
-        ledger_fh = open(LEDGER, "a")
+        os.makedirs(ledger_dir, exist_ok=True)
+        ledger_exists = os.path.exists(ledger_csv_path) and os.path.getsize(ledger_csv_path) > 0
+        ledger_fh = open(ledger_csv_path, "a", newline="")
         ledger = csv.writer(ledger_fh)
         if not ledger_exists:
-            ledger.writerow(["user_id", "action", "timestamp"])
+            ledger.writerow(["run_id", "timestamp_utc", "user_id", "stage", "action", "detail"])
         ledger_fh.flush()
 
-    def act(uid, action):
+    def act(uid, stage, action, detail=""):
         if ledger is None:
             return  # dry-run must not pollute the audit ledger
-        ledger.writerow([uid, action, utcnow().isoformat()])
+        ledger.writerow([run_id, utcnow().isoformat() + "Z", uid, stage, action, detail])
         ledger_fh.flush()
 
-    # planned-action counters for the dry-run summary
+    # action counters (used for both live-run and dry-run summaries)
     planned = {"notified": 0, "deactivated": 0, "data_deleted": 0,
                "purged": 0, "skipped": 0, "errors": 0}
+    exit_code = 0
 
     try:
-        # Pass 1 — active users: notify (stage 1) or deactivate (stage 2)
-        if stages & {1, 2}:
-            if stages == {1}:
-                notice_filter = f"AND NOT EXISTS ({ACTIVE_NOTICE_SUBQUERY})"
-            elif stages == {2}:
-                notice_filter = f"AND EXISTS ({ACTIVE_NOTICE_SUBQUERY})"
-            else:
-                notice_filter = ""
+        # Pass 1a — active users without an active notice: send notice (stage 1)
+        if 1 in stages:
+            t0 = time.monotonic()
             with db.cursor() as cur:
-                cur.execute(ACTIVE_USERS_SQL.format(notice_filter=notice_filter), {
+                cur.execute(STAGE1_USERS_SQL, {
                     "admin_emails": ADMIN_EMAILS,
                     "inactivity": STAGE1_INACTIVITY,
                     "notice_source": NOTICE_SOURCE,
                     "limit": args.limit,
                 })
                 rows = cur.fetchall()
-            for uid, email, username, last_activity, notice_id, notice_time, una_deleted in rows:
-                try:
-                    notice_via = f"notification {notice_id} (una_deleted={una_deleted})" if notice_id else None
-                    came_back = notice_time and last_activity > notice_time
-
-                    if notice_time is None:
-                        if 1 not in stages:
-                            print(f"SKIP   user {uid} ({email}) stage 1 disabled")
-                            planned["skipped"] += 1
-                            continue
-                        print(f"STAGE1 notify    user {uid} ({email}) last_activity={last_activity}")
-                        if not args.dry_run:
-                            enc = lookup_encoded_id(email, deleted=False)
-                            if not enc:
-                                raise RuntimeError(f"no encoded id for {email}")
-                            send_notice(enc)
-                        act(uid, "notified")
-                        planned["notified"] += 1
-                    elif came_back:
-                        # notice spent by a later login -> no action; the spent
-                        # notice row expires (TTL < 12 months) long before the
-                        # user can become a stage-1 candidate again, so this
-                        # branch is unreachable in practice. Kept as a guard so
-                        # a misconfigured TTL can never deactivate such a user.
-                        print(f"SKIP   user {uid} ({email}) notice {notice_time} spent by later login")
-                        planned["skipped"] += 1
-                    elif utcnow() - notice_time >= STAGE2_GRACE:
-                        if 2 not in stages:
-                            print(f"SKIP   user {uid} ({email}) stage 2 disabled")
-                            planned["skipped"] += 1
-                            continue
-                        print(f"STAGE2 deactivate user {uid} ({email}) notice={notice_time} via={notice_via}")
-                        if not args.dry_run:
-                            enc = lookup_encoded_id(email, deleted=False)
-                            if not enc:
-                                raise RuntimeError(f"no encoded id for {email}")
-                            deactivate_user(enc)               # DELETE -> HTTP 204
-                        act(uid, "deactivated")
-                        planned["deactivated"] += 1
-                        if not args.dry_run:
-                            # email the user immediately: they can no longer
-                            # log in, so this is the only channel that reaches
-                            # them; a failure here is logged as a warning but
-                            # the deactivation itself is already done & recorded
+            log.info("stage=1 query returned %d candidates in %.2fs", len(rows), time.monotonic() - t0)
+            if args.dry_run:
+                for uid, email, username, created_at in rows:
+                    log.debug("STAGE1 notify %s created_at=%s", ulabel(uid, email), created_at)
+                    planned["notified"] += 1
+            else:
+                t_lookup = time.monotonic()
+                enc_map = resolve_encoded_ids((r[1] for r in rows), deleted=False)
+                log.info("stage=1 resolved %d/%d encoded user IDs in %.2fs",
+                         len(enc_map), len(rows), time.monotonic() - t_lookup)
+                ready = []
+                for uid, email, username, created_at in rows:
+                    log.debug("STAGE1 notify %s created_at=%s", ulabel(uid, email), created_at)
+                    enc = enc_map.get(email.lower())
+                    if not enc:
+                        log.error("stage=1 %s: no encoded id found", ulabel(uid, email))
+                        act(uid, 1, "error", "RuntimeError:no_encoded_id")
+                        planned["errors"] += 1
+                        continue
+                    ready.append((uid, email, enc))
+                n_batches = (len(ready) + args.batch_size - 1) // args.batch_size
+                for b_idx, i in enumerate(range(0, len(ready), args.batch_size), start=1):
+                    batch = ready[i:i + args.batch_size]
+                    try:
+                        resp = send_notice_batch([enc for _, _, enc in batch])
+                        notif_id = resp.get("id", "") if isinstance(resp, dict) else ""
+                        detail = f"notification_id={notif_id}" if notif_id else ""
+                        for uid, _, _ in batch:
+                            act(uid, 1, "notified", detail)
+                            planned["notified"] += 1
+                        log.info("stage=1 batch %d/%d sent %d notices%s",
+                                 b_idx, n_batches, len(batch),
+                                 f" ({detail})" if detail else "")
+                    except Exception as batch_err:
+                        log.warning("stage=1 batch %d/%d (%d users) failed (%s); "
+                                    "falling back to per-user delivery",
+                                    b_idx, n_batches, len(batch), batch_err)
+                        for uid, email, enc in batch:
                             try:
-                                send_deactivation_notice(enc)
-                            except Exception as mail_err:
-                                print(f"WARN   user {uid} ({email}) deactivated, "
-                                      f"deactivation email failed: {mail_err}", file=sys.stderr)
-                                act(uid, f"warn_deactivation_email: {type(mail_err).__name__}")
-                    else:
-                        print(f"SKIP   user {uid} ({email}) notice {notice_time} within grace")
-                        planned["skipped"] += 1
+                                resp = send_notice(enc)
+                                notif_id = resp.get("id", "") if isinstance(resp, dict) else ""
+                                detail = f"notification_id={notif_id}" if notif_id else ""
+                                act(uid, 1, "notified", detail)
+                                planned["notified"] += 1
+                            except Exception as e:
+                                db.rollback()
+                                log.error("stage=1 %s: %s", ulabel(uid, email), e)
+                                act(uid, 1, "error", type(e).__name__)
+                                planned["errors"] += 1
+
+        # Pass 1b — notified users past grace without later activity: deactivate (stage 2)
+        if 2 in stages:
+            t0 = time.monotonic()
+            with db.cursor() as cur:
+                cur.execute(STAGE2_USERS_SQL, {
+                    "admin_emails": ADMIN_EMAILS,
+                    "inactivity": STAGE1_INACTIVITY,
+                    "grace": STAGE2_GRACE,
+                    "notice_source": NOTICE_SOURCE,
+                    "limit": args.limit,
+                })
+                rows = cur.fetchall()
+            log.info("stage=2 query returned %d candidates in %.2fs", len(rows), time.monotonic() - t0)
+            enc_map = {} if args.dry_run else resolve_encoded_ids((r[1] for r in rows), deleted=False)
+            for uid, email, username, notice_id, notice_time, una_deleted in rows:
+                try:
+                    notice_via = f"notification_id={notice_id},una_deleted={una_deleted}"
+                    log.info("STAGE2 deactivate %s notice=%s %s",
+                             ulabel(uid, email), notice_time, notice_via)
+                    if not args.dry_run:
+                        enc = enc_map.get(email.lower())
+                        if not enc:
+                            raise RuntimeError("no_encoded_id")
+                        deactivate_user(enc)               # DELETE -> HTTP 204
+                    act(uid, 2, "deactivated", notice_via)
+                    planned["deactivated"] += 1
+                    if not args.dry_run:
+                        # email the user immediately: they can no longer
+                        # log in, so this is the only channel that reaches
+                        # them; a failure here is logged as a warning but
+                        # the deactivation itself is already done & recorded
+                        try:
+                            send_deactivation_notice(enc)
+                        except Exception as mail_err:
+                            log.warning("stage=2 %s deactivated, deactivation email failed: %s",
+                                        ulabel(uid, email), mail_err)
+                            act(uid, 2, "warn_deactivation_email", type(mail_err).__name__)
                 except Exception as e:
                     # one failing user must not abort the whole run or poison
                     # the psycopg2 transaction for subsequent users
                     db.rollback()
-                    print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
-                    act(uid, f"error: {type(e).__name__}")
+                    log.error("stage=2 %s: %s", ulabel(uid, email), e)
+                    act(uid, 2, "error", type(e).__name__)
                     planned["errors"] += 1
 
         # Pass 2 — deactivated accounts: purge their data through Galaxy's own
         # purge machinery (purge_history_datasets celery task), keep the account
         # shell (stage 3)
         if 3 in stages:
+            t0 = time.monotonic()
             with db.cursor() as cur:
                 cur.execute(DEACTIVATED_CANDIDATES_SQL, {
                     "admin_emails": ADMIN_EMAILS,
@@ -709,20 +892,21 @@ def main():
                     "limit": args.limit,
                 })
                 rows = cur.fetchall()
+            log.info("stage=3 query returned %d candidates in %.2fs", len(rows), time.monotonic() - t0)
             for uid, email, deactivated_at, n_hist, n_datasets, n_sess, n_keys, n_oidc, n_resets, n_act in rows:
                 try:
                     if n_hist == 0:
-                        print(f"SKIP   user {uid} ({email}) no unpurged histories")
+                        log.debug("STAGE3 skip %s no unpurged histories", ulabel(uid, email))
                         planned["skipped"] += 1
                     else:
-                        print(f"STAGE3 data-delete user {uid} ({email}) deactivated {deactivated_at} "
-                              f"({n_hist} histories, {n_datasets} datasets)")
+                        log.info("STAGE3 data-delete %s deactivated=%s histories=%d datasets=%d",
+                                 ulabel(uid, email), deactivated_at, n_hist, n_datasets)
+                        n_purged = n_hist
                         if not args.dry_run:
                             n_purged = purge_user_data(db, uid)
-                            print(f"       -> {n_purged} histories purged: "
-                                  f"purge_history_datasets queued (HDAs/HDCAs deleted+purged, "
-                                  f"files removed from the object store, quota recalculated)")
-                        act(uid, "data_deleted")
+                            log.info("stage=3 %s queued purge_history_datasets for %d histories",
+                                     ulabel(uid, email), n_purged)
+                        act(uid, 3, "data_deleted", f"histories={n_purged},datasets={n_datasets}")
                         planned["data_deleted"] += 1
                     # credential + session cleanup runs for every candidate,
                     # also when the histories were already purged by an
@@ -733,17 +917,19 @@ def main():
                             "activation_tokens": n_act}
                     if not args.dry_run:
                         cred = purge_user_credentials(db, uid, counts=cred)
-                    cred_str = ", ".join(f"{k}={v}" for k, v in cred.items() if v)
+                    cred_str = ",".join(f"{k}={v}" for k, v in cred.items() if v)
                     if cred_str:
-                        print(f"       -> credentials removed: {cred_str}")
+                        log.info("stage=3 %s credentials removed: %s", ulabel(uid, email), cred_str)
+                        act(uid, 3, "credentials_removed", cred_str)
                 except Exception as e:
                     db.rollback()
-                    print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
-                    act(uid, f"error: {type(e).__name__}")
+                    log.error("stage=3 %s: %s", ulabel(uid, email), e)
+                    act(uid, 3, "error", type(e).__name__)
                     planned["errors"] += 1
 
         # Pass 3 — account record pseudonymisation after 10 years (stage 4)
         if 4 in stages:
+            t0 = time.monotonic()
             with db.cursor() as cur:
                 cur.execute(PURGE_CANDIDATES_SQL, {
                     "admin_emails": ADMIN_EMAILS,
@@ -752,13 +938,16 @@ def main():
                     "limit": args.limit,
                 })
                 rows = cur.fetchall()
-            for uid, email, deleted, last_activity in rows:
+            log.info("stage=4 query returned %d candidates in %.2fs", len(rows), time.monotonic() - t0)
+            enc_map = {} if args.dry_run else resolve_encoded_ids((r[1] for r in rows), deleted=True)
+            for uid, email, deleted, deactivated_at in rows:
                 try:
-                    print(f"STAGE4 pseudonymise user {uid} ({email}) last_activity={last_activity}")
+                    log.info("STAGE4 pseudonymise %s deactivated_at=%s",
+                             ulabel(uid, email), deactivated_at)
                     if not args.dry_run:
-                        enc = lookup_encoded_id(email, deleted=deleted)
+                        enc = enc_map.get(email.lower())
                         if not enc:
-                            raise RuntimeError(f"no encoded id for {email}")
+                            raise RuntimeError("no_encoded_id")
                         purge_user_record(enc, deleted)
                         # Galaxy's purge leaves the PBKDF2 password hash on
                         # the pseudonymised row (verified against 26.1): it
@@ -768,23 +957,57 @@ def main():
                         with db.cursor() as cur:
                             cur.execute("UPDATE galaxy_user SET password = '' WHERE id = %s", (uid,))
                         purge_user_credentials(db, uid)
-                    act(uid, "pseudonymised")
+                    act(uid, 4, "pseudonymised", f"deactivated_at={deactivated_at}")
                     planned["purged"] += 1
                 except Exception as e:
                     db.rollback()
-                    print(f"ERROR  user {uid} ({email}): {e}", file=sys.stderr)
-                    act(uid, f"error: {type(e).__name__}")
+                    log.error("stage=4 %s: %s", ulabel(uid, email), e)
+                    act(uid, 4, "error", type(e).__name__)
                     planned["errors"] += 1
 
         db.commit()
+    except Exception:
+        exit_code = 1
+        log.exception("RUN_ABORT unhandled exception")
+        raise
     finally:
+        if planned["errors"] > 0:
+            exit_code = 1
+        finished_at = utcnow()
+        duration = round(time.monotonic() - t_run_start, 2)
         if ledger_fh is not None:
             ledger_fh.close()
+        if not args.dry_run:
+            try:
+                os.makedirs(ledger_dir, exist_ok=True)
+                run_record = {
+                    "run_id": run_id,
+                    "started_at": started_at.isoformat() + "Z",
+                    "finished_at": finished_at.isoformat() + "Z",
+                    "duration_seconds": duration,
+                    "dry_run": False,
+                    "stages": sorted(stages),
+                    "limit": args.limit,
+                    "batch_size": args.batch_size,
+                    "counts": planned,
+                    "exit_code": exit_code,
+                }
+                with open(runs_jsonl_path, "a") as rf:
+                    rf.write(json.dumps(run_record, sort_keys=True) + "\n")
+            except Exception as rec_err:
+                log.error("failed to write run summary to %s: %s", runs_jsonl_path, rec_err)
         http.close()
         db.close()
 
+    est = dt.timedelta(seconds=planned["notified"] * BULK_RATE_DELAY)
+    log.info(
+        "RUN_END exit_code=%d duration=%.2fs dry_run=%s notified=%d (bulk_window~%s) "
+        "deactivated=%d data_deleted=%d purged=%d skipped=%d errors=%d",
+        exit_code, duration, args.dry_run, planned["notified"], est,
+        planned["deactivated"], planned["data_deleted"], planned["purged"],
+        planned["skipped"], planned["errors"],
+    )
     if args.dry_run:
-        est = dt.timedelta(seconds=planned["notified"] * BULK_RATE_DELAY)
         print(f"\n--- dry run summary (stages {sorted(stages)}, no actions taken) ---")
         print(f"  notices to send          : {planned['notified']} "
               f"(postfix bulk pacing ~{BULK_RATE_DELAY}s each -> campaign email "
@@ -795,7 +1018,7 @@ def main():
         print(f"  skipped                  : {planned['skipped']}")
         print(f"  errors                   : {planned['errors']}")
         print("  no notifications, emails, DB writes or ledger rows were produced")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

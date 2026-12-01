@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly timer for UseGalaxy EU GDPR/ToS data retention pipeline
+
+[Timer]
+OnCalendar={{ gdpr_retention_on_calendar }}
+Persistent=true
+Unit=gdpr-retention.service
+
+[Install]
+WantedBy=timers.target
