@@ -10,16 +10,6 @@
       ansible.builtin.package:
         name: epel-release
         state: present
-    - name: Ensure firewalld is running
-      ansible.builtin.service:
-        name: firewalld
-        state: started
-        enabled: true
-    - name: Allow SMTP submission on port 587 from internal network
-      ansible.posix.firewalld:
-        rich_rule: 'rule family="ipv4" source address="10.4.68.0/24" port protocol="tcp" port="587" accept'
-        immediate: true
-        permanent: true
-        state: enabled
   roles:
+    - usegalaxy_eu.firewall
     - usegalaxy_eu.postfix-relay

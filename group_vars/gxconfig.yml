@@ -815,7 +815,7 @@ base_app_main: &BASE_APP_MAIN
   # mail through an SMTP server, which you may define here (host:port).
   # Galaxy will automatically try STARTTLS but will continue upon
   # failure.
-  smtp_server: 10.4.68.170:587 # CHANGE ME when Infoblox is available
+  smtp_server: 10.4.68.170:465 # CHANGE ME when Infoblox is available
 
   # The postfix relay on postfix.bi.privat accepts unauthenticated
   # mail from Galaxy hosts (mynetworks) and authenticates to the upstream
@@ -825,9 +825,9 @@ base_app_main: &BASE_APP_MAIN
 
   smtp_password: null
 
-  # The relay on postfix.bi.privat runs without smtpd TLS on the internal
-  # .bi.privat VLAN (postfix_smtpd_tls_security_level: none); disable implicit SSL.
-  smtp_ssl: false
+  # Galaxy uses implicit TLS (smtplib.SMTP_SSL) on port 465 against the relay
+  # (smtpd_tls_wrappermode = yes, smtpd_tls_security_level = encrypt).
+  smtp_ssl: true
 
   # On the user registration form, users may choose to join a mailing
   # list. This is the address used to subscribe to the list. Uncomment

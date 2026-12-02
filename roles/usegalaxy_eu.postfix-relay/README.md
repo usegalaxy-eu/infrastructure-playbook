@@ -50,10 +50,14 @@ The custom SMTP delivery services in `master.cf` inherit the upstream
 SASL and TLS settings. Log prefixes distinguish `postfix/bulk/smtp` and
 `postfix/dsnrelay/smtp` from regular `postfix/smtp` deliveries.
 
-Inbound submission on port 587 is restricted at both layers: `firewalld`
-allows `587/tcp` only from `10.4.68.0/24`, and Postfix enforces
-`smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination`
-against the explicitly trusted Galaxy hosts.
+Inbound submission on port 465 (`smtps` / implicit TLS) is protected at three
+layers: `usegalaxy_eu.firewall` allows `465/tcp` only from `10.4.68.0/24`,
+Postfix enforces implicit TLS (`smtpd_tls_wrappermode = yes`,
+`smtpd_tls_security_level = encrypt`, using the Postfix package's default
+certificate/key at `postfix_smtpd_tls_cert_file` / `postfix_smtpd_tls_key_file`),
+and `smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination`
+restricts relaying to explicitly trusted Galaxy hosts. Galaxy connects with
+`smtp_ssl: true` on port 465 (`smtplib.SMTP_SSL`).
 
 Together the paced transports target approximately 570 single-recipient
 deliveries/hour (120 bulk plus 450 regular). Bounces are additional and unpaced.
