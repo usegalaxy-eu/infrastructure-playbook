@@ -998,6 +998,9 @@ tools:
     mem: 20
 
   toolshed.g2.bx.psu.edu/repos/recetox/aoptk_.*:
+    scheduling:
+      require:
+        - llm-api
     env:
       SINGULARITYENV_LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
       LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
@@ -1006,6 +1009,9 @@ tools:
 
   toolshed.g2.bx.psu.edu/repos/bgruening/llm_hub/llm_hub/.*:
     mem: 1
+    scheduling:
+      require:
+        - llm-api
     env:
       SINGULARITYENV_LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
       LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'

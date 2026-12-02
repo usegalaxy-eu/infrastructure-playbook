@@ -320,6 +320,14 @@ galaxy_jobconf:
     - type: "destination_user_concurrent_jobs"
       value: "1"
       id: "embedded_pulsar_docker_gpu_pxe"
+    # LLM API tools: keep a batch in Galaxy's queue instead of the provider's
+    # GPU queue (e-INFRA allows 4 parallel requests per key).
+    - type: "destination_user_concurrent_jobs"
+      value: "4"
+      id: "condor_container_llm"
+    - type: "destination_total_concurrent_jobs"
+      value: "8"
+      id: "condor_container_llm"
     - type: "output_size"
       value: "'300GB'"
     - type: "registered_user_concurrent_jobs"

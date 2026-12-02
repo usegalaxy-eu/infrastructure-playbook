@@ -626,6 +626,14 @@ destinations:
         - docker
         - singularity
 
+  # Tools that call a remote LLM API. Its own id so job_conf.yml can cap how
+  # many of these jobs run at once (the providers have small per-key limits).
+  condor_container_llm:
+    inherits: condor_container
+    scheduling:
+      require:
+        - llm-api
+
   condor_container_gpu:
     inherits: condor_container
     max_accepted_cores: 128
