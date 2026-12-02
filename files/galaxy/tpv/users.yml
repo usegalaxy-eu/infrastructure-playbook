@@ -29,17 +29,3 @@ users:
           'interactive_tool_jupyter_notebook' in tool.id
         cores: 1
         mem: 15
-  # Note: For Helmholtz standalone Pulsar endpoint, we use the simpler approach
-  # of auto-assigning the 'helmholtz-standalone-pulsar' tag to all users logged in
-  # via Helmholtz AAI (see tool_defaults.yml.j2). This avoids the need to maintain
-  # explicit user lists here. If you need to restrict to specific users instead,
-  # uncomment the entries below:
-  #
-  # m.bernt@ufz.de:
-  #   scheduling:
-  #     require:
-  #       - helmholtz-standalone-pulsar
-  # conrad.ostertag@ufz.de:
-  #   scheduling:
-  #     require:
-  #       - helmholtz-standalone-pulsar
