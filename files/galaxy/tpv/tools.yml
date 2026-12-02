@@ -45,6 +45,33 @@ tools:
       NUMEXPR_NUM_THREADS: 4
       NUMBA_NUM_THREADS: 4
 
+  # Tools that call a remote LLM API. They run on condor_container_llm, or on
+  # condor_container_llm_einfra when the chosen model is served by e-INFRA, so
+  # job_conf.yml can cap each provider on its own (e-INFRA allows 4 parallel
+  # requests per key). The provider comes from the genai_models data table.
+  _llm_api_tool:
+    abstract: true
+    scheduling:
+      require:
+        - llm-api
+    rules:
+      - id: llm_api_provider
+        if: not (dry_run_mode := job_wrapper is None) and job is not None
+        execute: |
+          from tpv.core.entities import SchedulingTags
+
+          def chosen_models(params):
+              for key, value in params.items():
+                  if isinstance(value, dict):
+                      yield from chosen_models(value)
+                  elif key == "model" and isinstance(value, str):
+                      yield value
+
+          table = app.tool_data_tables.get("genai_models")
+          providers = {table.get_entry("value", m, "provider") for m in chosen_models(job.get_param_values(app))} if table else set()
+          if "e-infra.cz" in providers:
+              entity.tpv_tags = entity.tpv_tags.combine(SchedulingTags(require=["llm-e-infra"]))
+
 
   # User Defined Tools will be used for GCC ppresentaion and
   # we may want to comment out after sense is a beta feature
@@ -998,9 +1025,7 @@ tools:
     mem: 20
 
   toolshed.g2.bx.psu.edu/repos/recetox/aoptk_.*:
-    scheduling:
-      require:
-        - llm-api
+    inherits: _llm_api_tool
     env:
       SINGULARITYENV_LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
       LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
@@ -1008,10 +1033,8 @@ tools:
       docker_env_LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
 
   toolshed.g2.bx.psu.edu/repos/bgruening/llm_hub/llm_hub/.*:
+    inherits: _llm_api_tool
     mem: 1
-    scheduling:
-      require:
-        - llm-api
     env:
       SINGULARITYENV_LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
       LITELLM_CONFIG_FILE: '/data/db/models/config/litellm_config.yml'
