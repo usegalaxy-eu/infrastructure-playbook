@@ -1,0 +1,25 @@
+---
+postfix_relay_host: "{{ undef() }}"  # e.g. smtp.example.org
+postfix_relay_port: 587
+postfix_relay_wrappermode: false
+postfix_relay_username: "{{ undef() }}"  # e.g. user@example.org
+postfix_relay_password: "{{ undef() }}"  # e.g. dummy_password
+postfix_relay_myhostname: "{{ ansible_facts['fqdn'] }}"
+postfix_relay_myorigin: "{{ undef() }}"  # e.g. example.org
+postfix_relay_trusted_networks:
+  - 127.0.0.0/8
+postfix_relay_trusted_hosts: []
+postfix_relay_maximal_queue_lifetime: 5d
+postfix_relay_bounce_queue_lifetime: "{{ postfix_relay_maximal_queue_lifetime }}"
+postfix_relay_destination_rate_delay: 1s
+postfix_relay_destination_concurrency_limit: 2  # always 1 if `postfix_relay_destination_rate_delay` is greater than zero
+# PCRE/regexp fragment matched (case-insensitively) against the Subject header
+# of submitted mail; matching messages are handed to the paced 'bulk' transport
+# via a FILTER action. Empty string disables subject-based bulk routing.
+postfix_relay_bulk_subject_regex: ""
+postfix_relay_bulk_destination_rate_delay: "{{ postfix_relay_destination_rate_delay }}"
+postfix_relay_bulk_destination_concurrency_limit: "{{ postfix_relay_destination_concurrency_limit }}"  # always 1 if `postfix_relay_bulk_destination_rate_delay` is greater than zero
+postfix_relay_smtpd_tls_security_level: encrypt
+postfix_relay_smtpd_tls_cert_file: /etc/pki/tls/certs/postfix.pem
+postfix_relay_smtpd_tls_key_file: /etc/pki/tls/private/postfix.key
+postfix_relay_smtp_tls_cafile: /etc/pki/tls/certs/ca-bundle.crt
