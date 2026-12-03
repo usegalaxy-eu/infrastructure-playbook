@@ -10,16 +10,15 @@ so misconfigured deployments fail loudly.
 
 ## Security model
 
-- **Inbound submission** listens on port `465` (`smtps`) with **implicit TLS**
-  enabled by default (`smtpd_tls_wrappermode = yes`,
-  `smtpd_tls_security_level = encrypt`, using the Postfix package's default
-  certificate/key at `postfix_relay_smtpd_tls_cert_file` and
-  `postfix_relay_smtpd_tls_key_file`).
+- **Inbound submission** listens on port `587` (`submission`) with mandatory
+  **STARTTLS** enabled by default (`smtpd_tls_security_level = encrypt`, using
+  the Postfix package's default certificate/key at
+  `postfix_relay_smtpd_tls_cert_file` and `postfix_relay_smtpd_tls_key_file`).
 - **Email delivery from clients is passwordless**: relaying is restricted by
   source IP (`smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination`)
   using `postfix_relay_trusted_networks` and the IPv4 addresses resolved from
   `postfix_relay_trusted_hosts`. Combine this with host firewall rules so only
-  trusted internal networks can reach port `465`.
+  trusted internal networks can reach port `587`.
 - **Upstream relay** authenticates with a single SASL account and enforces
   mandatory STARTTLS (`smtp_tls_security_level = encrypt`, verified against
   `postfix_relay_smtp_tls_cafile`).
@@ -57,8 +56,8 @@ The queue manager reads transport-specific delays and concurrency limits from
 `main.cf` (in Postfix, any non-zero `*_destination_rate_delay` automatically
 reduces per-destination concurrency to `1` for that transport). The custom SMTP
 delivery services in `master.cf` inherit the upstream SASL and TLS settings.
-Log prefixes distinguish `postfix/smtps/smtpd`, `postfix/bulk/smtp`, and
-`postfix/dsnrelay/smtp` from regular `postfix/smtp` deliveries.
+Log prefixes distinguish `postfix/bulk/smtp` and `postfix/dsnrelay/smtp` from
+regular `postfix/smtp` deliveries.
 
 All transports share one upstream account: combined traffic (including bounces)
 is still subject to the upstream server's recipient, connection, and
@@ -74,12 +73,12 @@ postmap -q 'Subject: [Galaxy bulk] Test' pcre:/etc/postfix/header_checks
 postmap -q 'Subject: Regular subject' pcre:/etc/postfix/header_checks
 postmap -q '<>' lmdb:/etc/postfix/sender_transport
 postconf header_checks smtpd_tls_security_level smtp_destination_rate_delay bulk_destination_rate_delay dsnrelay_destination_rate_delay
-postconf -M 465/inet bulk/unix dsnrelay/unix
+postconf -M submission/inet bulk/unix dsnrelay/unix
 postfix check
 ```
 
 From a trusted client, submit several single-recipient test messages over
-implicit TLS on port `465` (`smtplib.SMTP_SSL`) carrying the configured
+STARTTLS on port `587` (`smtplib.SMTP` + `starttls()`) carrying the configured
 campaign subject tag, then submit one using a regular subject. Check the mail
 log: campaign deliveries should be spaced by
 `postfix_relay_bulk_destination_rate_delay` and regular deliveries by

@@ -156,21 +156,18 @@
   changed_when: true
   notify: Restart postfix
 
-- name: Disable plaintext/STARTTLS submission listener on port 587
+- name: Enable the SMTP submission listener on port 587
   ansible.builtin.lineinfile:
     path: /etc/postfix/master.cf
     regexp: '^#?submission\s+inet\s+'
-    line: '#submission inet n - n - - smtpd'
+    line: 'submission inet n - n - - smtpd'
   notify: Restart postfix
 
-- name: Configure implicit-TLS submission (465) and bulk/DSN transports
+- name: Configure bulk and unpaced delivery-status transports
   ansible.builtin.blockinfile:
     path: /etc/postfix/master.cf
     marker: '# {mark} ANSIBLE MANAGED POSTFIX RELAY TRANSPORTS'
     block: |
-      465 inet n - n - - smtpd
-        -o syslog_name=postfix/smtps
-        -o smtpd_tls_wrappermode=yes
       bulk unix - - n - - smtp
         -o syslog_name=postfix/bulk
       dsnrelay unix - - n - - smtp
