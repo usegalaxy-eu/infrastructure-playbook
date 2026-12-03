@@ -7,4 +7,4 @@
 # does NOT fall back to $relayhost -- it would deliver directly to the
 # recipient domain. The upstream relay must therefore be spelled out as the
 # next-hop destination (same value as the relayhost parameter above).
-/^Subject:.*{{ postfix_relay_bulk_subject_regex }}/ FILTER bulk:[{{ postfix_relay_host }}]:{{ postfix_relay_port }}
+/^Subject:.*{{ postfix_bulk_subject_regex }}/ FILTER bulk:[{{ postfix_relay_host }}]:{{ postfix_relay_port }}

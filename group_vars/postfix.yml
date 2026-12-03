@@ -5,21 +5,21 @@ firewall_internal_services:
 firewall_ip_rich_rules_public:
   - 'rule family="ipv4" source address="10.4.68.0/24" port protocol="tcp" port="587" accept'
 
-# Role: usegalaxy_eu.postfix_relay
+# Role: usegalaxy_eu.postfix
 # (see https://github.com/usegalaxy-eu/issues/issues/1028).
 postfix_relay_host: smtp.informatik.uni-freiburg.de
 postfix_relay_port: 587
 postfix_relay_wrappermode: false
 postfix_relay_username: "{{ smtp_username }}"
 postfix_relay_password: "{{ smtp_password }}"
-postfix_relay_myorigin: usegalaxy.eu
-postfix_relay_trusted_networks:
+postfix_myorigin: usegalaxy.eu
+postfix_trusted_networks:
   - 127.0.0.0/8
-postfix_relay_trusted_hosts: "{{ groups['celerycluster'] + groups['galaxyservers'] }}"
-postfix_relay_maximal_queue_lifetime: 90d
-postfix_relay_destination_rate_delay: 8s
+postfix_trusted_hosts: "{{ groups['celerycluster'] + groups['galaxyservers'] }}"
+postfix_maximal_queue_lifetime: 90d
+postfix_destination_rate_delay: 8s
 # Subjects carrying any of these tags are routed to the paced 'bulk'
 # transport ([Galaxy bulk] campaign mail, [Galaxy GDPR] and
 # [Galaxy Delete Notice] retention notices).
-postfix_relay_bulk_subject_regex: '\[Galaxy (bulk|GDPR|Delete Notice)\]'
-postfix_relay_bulk_destination_rate_delay: 30s
+postfix_bulk_subject_regex: '\[Galaxy (bulk|GDPR|Delete Notice)\]'
+postfix_bulk_destination_rate_delay: 30s

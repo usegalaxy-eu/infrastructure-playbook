@@ -1,27 +1,27 @@
-# Postfix relay (`usegalaxy_eu.postfix_relay`)
+# Postfix (`usegalaxy_eu.postfix`)
 
 Installs and configures Postfix. This role is specifically tailored to control
 email throughput so that the rate limits of the upstream SMTP server are not
 exceeded.
 
 Required variables (`postfix_relay_host`, `postfix_relay_username`,
-`postfix_relay_password`, `postfix_relay_myorigin`) default to `{{ undef() }}`
+`postfix_relay_password`, `postfix_myorigin`) default to `{{ undef() }}`
 so misconfigured deployments fail loudly.
 
 ## Security model
 
 - **Inbound submission** listens on port `587` (`submission`) with mandatory
-  **STARTTLS** enabled by default (`smtpd_tls_security_level = encrypt`, using
-  the Postfix package's default certificate/key at
-  `postfix_relay_smtpd_tls_cert_file` and `postfix_relay_smtpd_tls_key_file`).
+  **STARTTLS** enabled by default (`postfix_smtpd_tls_security_level: encrypt`,
+  using the Postfix package's default certificate/key at
+  `postfix_smtpd_tls_cert_file` and `postfix_smtpd_tls_key_file`).
 - **Email delivery from clients is passwordless**: relaying is restricted by
   source IP (`smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination`)
-  using `postfix_relay_trusted_networks` and the IPv4 addresses resolved from
-  `postfix_relay_trusted_hosts`. Combine this with host firewall rules so only
+  using `postfix_trusted_networks` and the IPv4 addresses resolved from
+  `postfix_trusted_hosts`. Combine this with host firewall rules so only
   trusted internal networks can reach port `587`.
 - **Upstream relay** authenticates with a single SASL account and enforces
   mandatory STARTTLS (`smtp_tls_security_level = encrypt`, verified against
-  `postfix_relay_smtp_tls_cafile`).
+  `postfix_smtp_tls_cafile`).
 
 ## Delivery transports
 
@@ -29,11 +29,11 @@ Postfix uses shared persistent queue storage with independent transport scheduli
 
 | Message | Transport | Default pacing |
 | --- | --- | --- |
-| Subject matches `postfix_relay_bulk_subject_regex` (disabled by default: `""`) | `bulk` | `postfix_relay_bulk_destination_rate_delay` (default `1s`), effective concurrency 1 when rate delay > 0 |
-| Null envelope sender (`<>`, delivery-status notifications) | `dsnrelay` | No rate delay (`0s`), concurrency limit `postfix_relay_destination_concurrency_limit` (default `2`) |
-| All other mail | `smtp` | `postfix_relay_destination_rate_delay` (default `1s`), effective concurrency 1 when rate delay > 0 |
+| Subject matches `postfix_bulk_subject_regex` (disabled by default: `""`) | `bulk` | `postfix_bulk_destination_rate_delay` (default `1s`), effective concurrency 1 when rate delay > 0 |
+| Null envelope sender (`<>`, delivery-status notifications) | `dsnrelay` | No rate delay (`0s`), concurrency limit `postfix_destination_concurrency_limit` (default `2`) |
+| All other mail | `smtp` | `postfix_destination_rate_delay` (default `1s`), effective concurrency 1 when rate delay > 0 |
 
-When `postfix_relay_bulk_subject_regex` is set, routing is subject-based: the
+When `postfix_bulk_subject_regex` is set, routing is subject-based: the
 `header_checks` lookup table (applied by the `cleanup` service to every message
 entering the queue) matches the `Subject` header and hands matches to the paced
 `bulk` transport with a `FILTER` action. The `FILTER` action names the upstream
@@ -81,17 +81,16 @@ From a trusted client, submit several single-recipient test messages over
 STARTTLS on port `587` (`smtplib.SMTP` + `starttls()`) carrying the configured
 campaign subject tag, then submit one using a regular subject. Check the mail
 log: campaign deliveries should be spaced by
-`postfix_relay_bulk_destination_rate_delay` and regular deliveries by
-`postfix_relay_destination_rate_delay`, with regular mail using its independent
+`postfix_bulk_destination_rate_delay` and regular deliveries by
+`postfix_destination_rate_delay`, with regular mail using its independent
 transport rather than waiting for bulk mail to finish. Confirm `status=sent`
 and inbox receipt.
 
 Unchanged playbook runs do not rebuild the routing database or restart Postfix.
 Changes to the sender map, header checks, transport configuration, or other
 managed configuration trigger the restart handler. Temporary failures remain
-queued for `postfix_relay_maximal_queue_lifetime` (bounces for
-`postfix_relay_bounce_queue_lifetime`); permanent SMTP rejections generate
-bounces.
+queued for `postfix_maximal_queue_lifetime` (bounces for
+`postfix_bounce_queue_lifetime`); permanent SMTP rejections generate bounces.
 
 ## Restart recovery and availability
 
