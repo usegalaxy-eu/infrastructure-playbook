@@ -507,6 +507,8 @@ destinations:
     env:
       APPTAINER_CACHEDIR: /work/classic/fr_kg1074-pulsar/container_cache
       SINGULARITY_CACHEDIR: /work/classic/fr_kg1074-pulsar/container_cache
+      # pulsar_default sets LC_ALL: C, under which R cannot pass the UTF-8 CRS text to gdalbuildvrt (3Dtrees Raster)
+      LC_ALL: C.UTF-8
     params:
       jobs_directory: /work/classic/fr_kg1074-pulsar/staging
       submit_native_specification: "--partition=genoa --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --time=10:00:00 -J pulsar_3dtrees_j{job.id}"
