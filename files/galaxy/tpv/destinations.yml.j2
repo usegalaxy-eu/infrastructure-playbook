@@ -626,6 +626,22 @@ destinations:
         - docker
         - singularity
 
+  # Tools that call a remote LLM API, one destination per provider limit, so
+  # job_conf.yml can cap how many of these jobs run at once. The e-INFRA one
+  # gets the llm-e-infra tag from the _llm_api_tool rule in tools.yml.
+  condor_container_llm:
+    inherits: condor_container
+    scheduling:
+      require:
+        - llm-api
+
+  condor_container_llm_einfra:
+    inherits: condor_container
+    scheduling:
+      require:
+        - llm-api
+        - llm-e-infra
+
   condor_container_gpu:
     inherits: condor_container
     max_accepted_cores: 128
