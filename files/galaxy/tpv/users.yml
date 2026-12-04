@@ -11,7 +11,7 @@ users:
   dmitrijs.sizovs@gmail.com:
     rules:
       - id: claix-pulsar-test
-        if: true
+        if: not (tool.tool_type == "data_source" or tool.requires_galaxy_python_environment)
         scheduling:
           require:
             - claix-pulsar
