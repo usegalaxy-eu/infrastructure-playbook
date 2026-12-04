@@ -1,0 +1,29 @@
+---
+nginx_ssl_config_profile: default
+nginx_conf_ssl_ciphers:  # applies to TLS 1.2 and earlier (not to TLS 1.3)
+  # recommended TLS 1.2 suites according to RFC9325, see
+  # https://www.rfc-editor.org/rfc/rfc9325.html#section-4.2
+  - ECDHE-RSA-AES128-GCM-SHA256
+  - ECDHE-RSA-AES256-GCM-SHA384
+  - ECDHE-ECDSA-AES128-GCM-SHA256
+  - ECDHE-ECDSA-AES256-GCM-SHA384
+  # Compatibility fallbacks
+  - ECDHE-ECDSA-AES128-SHA
+  - ECDHE-ECDSA-AES256-SHA
+  - ECDHE-ECDSA-AES128-SHA256
+  - ECDHE-ECDSA-AES256-SHA384
+  - ECDHE-RSA-AES128-SHA
+  - ECDHE-RSA-AES256-SHA
+  - ECDHE-RSA-AES128-SHA256
+  - ECDHE-RSA-AES256-SHA384
+  - DHE-RSA-AES128-GCM-SHA256
+  - DHE-RSA-AES256-GCM-SHA384
+  - DHE-RSA-AES128-SHA
+  - DHE-RSA-AES256-SHA
+  - DHE-RSA-AES128-SHA256
+  - DHE-RSA-AES256-SHA256
+nginx_conf_ssl_prefer_server_ciphers: 'on'
+nginx_conf_ssl_session_cache: shared:SSL:8m
+nginx_conf_ssl_session_timeout: 5m
+nginx_conf_ssl_dhparam: /etc/nginx/ssl/dhparams.pem
+nginx_conf_ssl_stapling: ''  # otherwise empty stapling directives are rendered
