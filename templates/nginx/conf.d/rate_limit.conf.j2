@@ -9,6 +9,9 @@
 # 1. First check if path should be exempted (tusd, job_files)
 # 2. Then use session cookie if present, otherwise IP address
 # 3. Finally prefer API key if present, otherwise use result from step 2
+# 4. Anonymous requests get subnet keys (the /16 and /24 networks they come
+#    from), so that fleets that rotate IPs inside one network drain shared
+#    buckets.
 
 {% for ip in nginx_rate_limit_trusted_proxies | default([]) %}
 set_real_ip_from {{ ip }};
@@ -32,6 +35,26 @@ map $rate_limit_key_api $rate_limit_key_api_or_session {
 map $rate_limit_key_api_or_session $rate_limit_key_api_or_session_or_ip {
     default $rate_limit_key_api_or_session;
     ''      $binary_remote_addr;
+}
+
+# 4. Anonymous requests get subnet keys: the /16 and /24 the client address
+#    belongs to. Fleets that rotate IPs inside one network drain a shared
+#    allowance per network, while keyed clients keep their private buckets.
+map $remote_addr $rate_limit_net16 {
+    ~^(?<b>\d+\.\d+)\.\d+\.\d+$    ${b}.0.0;
+    default                        '';
+}
+map $remote_addr $rate_limit_net24 {
+    ~^(?<a>\d+\.\d+\.\d+)\.\d+$    ${a}.0;
+    default                        '';
+}
+
+# 1 = the request belongs to an API key or session cookie (steps 2-3), so
+# it already has a private bucket; 0 = anonymous (only the IP identifies
+# it, step 3 applies).
+map $rate_limit_key_api_or_session $rate_limit_client_keyed {
+    default   1;
+    ''        0;
 }
 
 
@@ -63,6 +86,26 @@ map $rate_limit_path_exempt$rate_limit_network_exempt $rate_limit_key {
     'exempt1' '';
 }
 
+# Chain the subnet keys below the client key: anonymous fleets (many IPs,
+# low per-IP rate, no session) drain one allowance per /16 and /24 together,
+# while keyed clients (API key/session cookie) never touch the network
+# buckets. Exempt paths and networks blank all of them. Lookup string is
+# <keyed><network-exempt><path-exempt>: '00', '01', '00exempt', '10', '11',
+# '10exempt' (path exempt = 'exempt', network exempt = '0'/'1').
+map "$rate_limit_client_keyed$rate_limit_network_exempt$rate_limit_path_exempt" $rate_limit_net16_key {
+    default      $rate_limit_net16;
+    '01'         '';
+    '00exempt'   '';
+    '10'         '';
+    '11'         '';
+    '10exempt'   '';
+}
+
+map $rate_limit_net16_key $rate_limit_net24_key {
+    default   $rate_limit_net24;
+    ''        '';
+}
+
 # All matching crawlers share a single bucket, so a misbehaving bot cannot
 # get a fresh allowance by rotating API keys, cookies or IPs. Keep the list
 # in sync with files/galaxy/config/robots.txt.
@@ -72,9 +115,11 @@ map $http_user_agent $rate_limit_crawler {
 }
 
 # Rate Limit Zones
-limit_req_zone $rate_limit_key zone=relaxed:10m rate={{ nginx_rate_limit_relaxed_rate | default('8r/s') }};
-limit_req_zone $rate_limit_key zone=strict:10m rate={{ nginx_rate_limit_strict_rate | default('4r/s') }};
-limit_req_zone $rate_limit_crawler zone=crawler:10m rate={{ nginx_rate_limit_crawler_rate | default('1r/s') }};
+limit_req_zone $rate_limit_key         zone=relaxed:10m rate={{ nginx_rate_limit_relaxed_rate | default('8r/s') }};
+limit_req_zone $rate_limit_key         zone=strict:10m  rate={{ nginx_rate_limit_strict_rate | default('4r/s') }};
+limit_req_zone $rate_limit_net16_key   zone=per16:32m   rate={{ nginx_rate_limit_net16_rate | default('20r/s') }};
+limit_req_zone $rate_limit_net24_key   zone=per24:16m   rate={{ nginx_rate_limit_net24_rate | default('8r/s') }};
+limit_req_zone $rate_limit_crawler     zone=crawler:10m rate={{ nginx_rate_limit_crawler_rate | default('1r/s') }};
 
 {% if nginx_rate_limit_dry_run | default(true) | bool %}
 # Log excess requests without rejecting them for fine-tuning
@@ -84,7 +129,7 @@ limit_req_dry_run on;
 
 # Telegraf parses the rate limit log, see
 # group_vars/sn09/sn09.yml (`telegraf_plugins_extra: nginx_rate_limit`).
-log_format limit 'ts=$time_iso8601 client=$remote_addr host=$host request="$request" status=$status bytes=$body_bytes_sent limit_status=$limit_req_status crawler=$rate_limit_crawler';
+log_format limit 'ts=$time_iso8601 client=$remote_addr host=$host request="$request" status=$status bytes=$body_bytes_sent limit_status=$limit_req_status crawler=$rate_limit_crawler net16=$rate_limit_net16_key net24=$rate_limit_net24_key';
 map $limit_req_status $rate_limited {
     default              0;
     ~^(DELAYED|REJECTED) 1;
