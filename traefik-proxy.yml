@@ -87,6 +87,73 @@
             ftp_firewall_rules_deploy is defined and ftp_firewall_rules_deploy.results | selectattr('changed', 'equalto', true) | list | length > 0
           # noqa no-changed-when
 
+    - name: Configure HTTPS per-IP connection limit
+      block:
+        - name: Clear stale HTTPS connection limit rules
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -e
+              IFS=$'\n'
+
+              for flag in "--permanent" ""; do
+                if [[ -n "$flag" ]]; then
+                  current_rules=$(firewall-cmd --permanent --direct --get-all-rules | grep "{{ traefik_https_connlimit_tag }}_" || true)
+                else
+                  current_rules=$(firewall-cmd --direct --get-all-rules | grep "{{ traefik_https_connlimit_tag }}_" || true)
+                fi
+                for rule in $current_rules; do
+                  rule_name=$(echo "$rule" | awk '{print $NF}' | sed 's/{{ traefik_https_connlimit_tag }}_//')
+                  if ! echo "{{ traefik_https_connlimit_rules | map(attribute='name') | list }}" | grep -q "'$rule_name'"; then
+                    IFS=' ' read -r -a rule_parts <<< "$rule"
+                    if [[ -n "$flag" ]]; then
+                      firewall-cmd --permanent --direct --remove-rule "${rule_parts[@]}"
+                    else
+                      firewall-cmd --direct --remove-rule "${rule_parts[@]}"
+                    fi
+                    echo "Rule removed: '$rule_name'"
+                  fi
+                done
+              done
+          register: https_connlimit_cleanup
+          changed_when: "'Rule removed' in https_connlimit_cleanup.stdout"
+          # noqa risky-shell-pipe
+
+        - name: Deploy HTTPS connection limit rules
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -e
+              target="{{ item.rule }} -m comment --comment {{ traefik_https_connlimit_tag }}_{{ item.name }}"
+
+              existing_perm=$(firewall-cmd --permanent --direct --get-all-rules | grep -E " {{ traefik_https_connlimit_tag }}_{{ item.name }}$" || true)
+              if [[ "$existing_perm" != "$target" ]]; then
+                if [[ -n "$existing_perm" ]]; then
+                  IFS=' ' read -r -a rule_parts <<< "$existing_perm"
+                  firewall-cmd --permanent --direct --remove-rule "${rule_parts[@]}"
+                fi
+                IFS=' ' read -r -a target_parts <<< "$target"
+                firewall-cmd --permanent --direct --add-rule "${target_parts[@]}"
+                echo "Rule changed (permanent): '{{ item.name }}'"
+              fi
+
+              existing_rt=$(firewall-cmd --direct --get-all-rules | grep -E " {{ traefik_https_connlimit_tag }}_{{ item.name }}$" || true)
+              if [[ "$existing_rt" != "$target" ]]; then
+                if [[ -n "$existing_rt" ]]; then
+                  IFS=' ' read -r -a rule_parts <<< "$existing_rt"
+                  firewall-cmd --direct --remove-rule "${rule_parts[@]}"
+                fi
+                IFS=' ' read -r -a target_parts <<< "$target"
+                firewall-cmd --direct --add-rule "${target_parts[@]}"
+                echo "Rule changed (runtime): '{{ item.name }}'"
+              fi
+          loop: "{{ traefik_https_connlimit_rules }}"
+          loop_control:
+            label: "{{ item.name }}"
+          register: https_connlimit_deploy
+          changed_when: "'Rule changed' in https_connlimit_deploy.stdout"
+          # noqa risky-shell-pipe
+
 - name: Traefik
   become: true
   hosts: traefik
