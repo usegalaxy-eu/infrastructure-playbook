@@ -276,4 +276,4 @@ ftp_firewall_rules:
   - name: RETURN_PATH
     rule: "ipv4 filter FORWARD 0 -s {{ ftp_firewall_rules_node_address }} -p tcp --sport {{ ftp_firewall_rules_passive_ports }} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
   - name: HTTPS_CONNLIMIT
-    rule: "ipv4 mangle PREROUTING 0 -i {{ ansible_default_ipv4.interface }} -p tcp --dport 443 --syn -m connlimit --connlimit-above {{ traefik_https_connlimit_per_ip }} --connlimit-mask 32 --connlimit-saddr -j DROP"
+    rule: "ipv4 mangle PREROUTING 0 -i ens192 -p tcp --dport 443 --syn -m connlimit --connlimit-above {{ traefik_https_connlimit_per_ip }} --connlimit-mask 32 --connlimit-saddr -j DROP"
