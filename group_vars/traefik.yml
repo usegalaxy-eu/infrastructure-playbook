@@ -96,6 +96,15 @@ traefik_containers:
       #- "--entryPoints.websecure.http.tls.domains[0].sans=*.{{ traefik_domain }}"
       - --api.debug=true
 
+      # Enable Jaeger for debugging
+      - --tracing=true
+      - --tracing.serviceName=traefik
+      - --tracing.sampleRate=0.01
+      - --tracing.otlp=true
+      - --tracing.otlp.grpc=true
+      - --tracing.otlp.grpc.endpoint=jaeger:4317
+      - --tracing.otlp.grpc.insecure=true
+
       # Should reduce TLS handshakes to backend and by that reduce CPU usage
       - --serversTransport.maxIdleConnsPerHost=2000
 
@@ -206,6 +215,27 @@ traefik_containers:
       - secret_name: aws_shared_credentials
 
 # Leave for testing and example if more containers are added
+
+  - name: jaeger
+    image: jaegertracing/jaeger:2.22.0   # must be >= 2.18.0; pin to a current 2.x tag
+    url: "https://traefik.{{ tailscale_domain }}/jaeger/"
+    replicas: 1
+    mode: replicated
+    networks:
+      - traefik
+    labels:
+      "traefik.enable": "true"
+      "traefik.http.routers.jaeger.rule": "Host(`traefik.{{ tailscale_domain }}`) && PathPrefix(`/jaeger`)"
+      "traefik.http.routers.jaeger.entrypoints": "websecure"
+      "traefik.http.routers.jaeger.service": "jaeger-ui"
+      "traefik.http.routers.jaeger.tls": "true"
+      "traefik.http.routers.jaeger.tls.certresolver": "ts"
+      "traefik.http.routers.jaeger.tls.domains[0].main": "traefik.{{ tailscale_domain }}"
+      "traefik.http.routers.jaeger.middlewares": "jaeger-tsonly,jaeger-strip"
+      "traefik.http.services.jaeger-ui.loadbalancer.server.port": "16686"
+      "traefik.http.middlewares.jaeger-tsonly.ipallowlist.sourcerange": "100.64.0.0/10,fd7a:115c:a1e0::/48"
+      "traefik.http.middlewares.jaeger-strip.stripprefix.prefixes": "/jaeger"
+
   - name: whoami
     image: "traefik/whoami"
     url: "https://traefik.{{ tailscale_domain }}/whoami"
