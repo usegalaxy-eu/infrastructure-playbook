@@ -2,7 +2,7 @@
 http:
   routers:
     osiris-rtr:
-      rule: "Host(`osiris.denbi.de`) || Host(`osiris-denbi.galaxyproject.eu`)"
+      rule: "Host(`osiris.denbi.de`) || Host(`osiris-denbi.galaxyproject.eu`) || Host(`osiris-denbi-acme.galaxyproject.eu`)"
       service: osiris
       entryPoints:
         - websecure
@@ -14,8 +14,8 @@ http:
         domains:
           - main: "osiris.denbi.de"
             sans:
-              - "osiris.denbi.de"
               - "osiris-denbi.galaxyproject.eu"
+              - "osiris-denbi-acme.galaxyproject.eu"
 
 tcp:
   routers:
