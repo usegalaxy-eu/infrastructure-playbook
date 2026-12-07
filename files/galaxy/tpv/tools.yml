@@ -332,6 +332,12 @@ tools:
     gpus: 1
     cores: 10
     mem: 20
+    context:
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 20
+      nemo_minutes_per_gb: 2040
+      nemo_min_minutes_base: 15
+      nemo_min_minutes_per_gb: 1360
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_forestmamba/3dtrees_forestmamba/.*:
     gpus: 1
@@ -340,6 +346,11 @@ tools:
     context:
       exclude_gpu_models: ["Tesla T4"]
       include_gpu_models: ["NVIDIA L40S", "Tesla V100-PCIE-32GB"]
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 40
+      nemo_minutes_per_gb: 1700
+      nemo_min_minutes_base: 25
+      nemo_min_minutes_per_gb: 860
     rules:
       - if: helpers.tool_version_gte(tool, '1.0.2')
         # 1.0.2 keeps the point tile on the CPU and peaks below 10 GB of GPU memory, so the 16 GB T4 fits
@@ -355,6 +366,12 @@ tools:
     gpus: 1
     cores: 8
     mem: 20
+    context:
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 10
+      nemo_minutes_per_gb: 120
+      nemo_min_minutes_base: 5
+      nemo_min_minutes_per_gb: 80
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_smart_tile/3dtrees_smart_tile/.*:
     cores: 10

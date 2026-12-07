@@ -539,7 +539,9 @@ destinations:
       SINGULARITYENV_LD_LIBRARY_PATH: /usr/local/cuda/lib64:/opt/conda/lib:/usr/lib/x86_64-linux-gnu:/usr/local/nvidia/lib:/usr/local/nvidia/lib64
     params:
       # slurm-drmaa refuses the short form --gres=gpu:N
-      submit_native_specification: "--partition=l40s --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --gres=gres/gpu:{int(gpus)} --time=10:00:00 -J pulsar_3dtrees_j{job.id}"
+      # --time from the tool's nemo_minutes_* context (minutes, capped at the l40s 2-day limit; 10 h without it);
+      # --time-min lets backfill start the job earlier in a shorter gap, never below the measured envelope
+      submit_native_specification: "--partition=l40s --nodes=1 --ntasks-per-node=1 --cpus-per-task={int(cores)} --mem={int(mem * 1024)} --gres=gres/gpu:{int(gpus)} --time={int(min(2880, max(15, entity.context.get('nemo_minutes_base', 600) + entity.context.get('nemo_minutes_per_gb', 0) * input_size)))} --time-min={int(min(2880, max(10, entity.context.get('nemo_min_minutes_base', 600) + entity.context.get('nemo_min_minutes_per_gb', 0) * input_size)))} -J pulsar_3dtrees_j{job.id}"
       singularity_run_extra_arguments: "--nv --bind \"$_GALAXY_JOB_TMP_DIR:/tmp\" --bind \"$_GALAXY_JOB_TMP_DIR:/home/datascience\" --bind \"$_GALAXY_JOB_TMP_DIR:/in\""
 
   pulsar_claix_tpv:
