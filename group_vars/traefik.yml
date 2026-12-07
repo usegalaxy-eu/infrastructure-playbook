@@ -113,12 +113,14 @@ traefik_containers:
       - --certificatesResolvers.http.acme.httpChallenge.entryPoint=web
       - --certificatesResolvers.http.acme.caserver=https://acme-v02.api.letsencrypt.org/directory
       - "--certificatesresolvers.http.acme.email={{ traefik_letsencrypt_mail }}"
+      - --certificatesResolvers.http.acme.keyType=EC384
       ## Tailscale
       - --certificatesResolvers.ts.tailscale=true
       ## DNS-01 Challenge via Route53 (LetsEncrypt)
       - --certificatesResolvers.route53.acme.storage=/letsencrypt/acme.json
       - --certificatesResolvers.route53.acme.dnsChallenge.provider=route53
       - --certificatesresolvers.route53.acme.caserver=https://acme-v02.api.letsencrypt.org/directory
+      - --certificatesResolvers.route53.acme.keyType=EC384
       - "--certificatesresolvers.route53.acme.email={{ traefik_letsencrypt_mail }}"
       # Enable Logging
       - "--log.level=INFO" # DEBUG, PANIC, FATAL, ERROR, WARN, INFO
