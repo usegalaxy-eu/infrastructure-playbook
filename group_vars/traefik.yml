@@ -96,6 +96,9 @@ traefik_containers:
       #- "--entryPoints.websecure.http.tls.domains[0].sans=*.{{ traefik_domain }}"
       - --api.debug=true
 
+      # Should reduce TLS handshakes to backend and by that reduce CPU usage
+      - --serversTransport.maxIdleConnsPerHost=2000
+
       # Prometheus Metrics
       - --metrics.prometheus=true
       - --metrics.prometheus.buckets=0.1,0.3,1.2,5.0
@@ -104,7 +107,7 @@ traefik_containers:
       - --metrics.prometheus.addServicesLabels=true
       - --metrics.prometheus.entryPoint=metrics
       - --metrics.prometheus.headerlabels.origin=Origin
-
+      # Rule providers
       - "--providers.file.directory=/rules"
       - "--providers.file.watch=true"
       # Certificates Resolvers
