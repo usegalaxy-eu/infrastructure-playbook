@@ -273,3 +273,13 @@ ftp_firewall_rules:
     rule: "ipv4 filter FORWARD 0 -d {{ ftp_firewall_rules_node_address }} -p tcp --dport {{ ftp_firewall_rules_passive_ports }} -j ACCEPT"
   - name: RETURN_PATH
     rule: "ipv4 filter FORWARD 0 -s {{ ftp_firewall_rules_node_address }} -p tcp --sport {{ ftp_firewall_rules_passive_ports }} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+
+# Per-IP concurrent HTTPS connection limit via `firewalld` direct rules.
+# `mangle PREROUTING` on the default public interface runs after conntrack and
+# before Docker DNAT, so it limits external `:443` connections without
+# affecting Tailscale or outbound connections to internal backends.
+traefik_https_connlimit_per_ip: 60
+traefik_https_connlimit_tag: HTTPS_CONNLIMIT
+traefik_https_connlimit_rules:
+  - name: LIMIT_443
+    rule: "ipv4 mangle PREROUTING 0 -i {{ ansible_default_ipv4.interface }} -p tcp --dport 443 --syn -m connlimit --connlimit-above {{ traefik_https_connlimit_per_ip }} --connlimit-mask 32 --connlimit-saddr -j DROP"
