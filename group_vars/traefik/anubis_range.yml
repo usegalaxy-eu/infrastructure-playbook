@@ -1,0 +1,40 @@
+---
+# Client IP ranges challenged by the anubis catch-all router, rendered into
+# files/traefik/rules/usegalaxy-eu-anubis-router.yml (see
+# templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2). Empty means the
+# challenge is triggered by user-agent only.
+anubis_challenge_ip_ranges:
+  # ===== HostRoyale Technologies Pvt Ltd (AS203020 / AS207990 / AS204287) =====
+  # 45.142.x
+  - 45.142.95.0/24      # AS207990
+  - 45.142.96.0/23      # AS203020 (96.0/24 + 97.0/24)
+  - 45.142.98.0/24      # AS203020
+  # 45.153.x
+  - 45.153.101.0/24     # AS203020
+  - 45.153.157.0/24     # AS203020
+  # 45.61.x
+  - 45.61.83.0/24       # AS204287
+  # 46.x
+  - 46.28.196.0/24      # AS203020
+  # 84-95.x
+  - 84.39.228.0/24      # AS207990
+  - 89.37.216.0/24      # AS203020
+  - 89.223.14.0/24      # AS207990
+  - 91.192.215.0/24     # AS207990
+  - 93.114.8.0/24       # AS207990
+  - 94.176.84.0/23      # AS207990 (84.0/24 + 85.0/24)
+  - 94.176.86.0/24      # AS207990
+  - 95.214.84.0/24      # AS207990
+  # 150-167.x
+  - 150.129.94.0/24     # AS207990
+  - 161.123.123.0/24    # AS207990
+  - 167.234.120.0/24    # AS203020
+  # 188-216.x
+  - 188.212.140.0/24    # AS207990
+  - 194.156.114.0/24    # AS207990
+  - 213.188.87.0/24     # AS207990
+  - 216.194.94.0/24     # AS207990
+
+  # ===== Vultr / The Constant Company, LLC (AS20473) =====
+  - 136.242.125.0/24    # AS20473
+  - 152.39.128.0/17     # ARIN: Oculus Networks; /24s announced by AS20473

@@ -55,6 +55,12 @@ lp_logrotate_confd:
 
 traefik_copy_rules: true
 
+# Client IP ranges challenged by the anubis catch-all router, rendered into
+# files/traefik/rules/usegalaxy-eu-anubis-router.yml (see
+# templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2). Empty means the
+# challenge is triggered by user-agent only.
+anubis_challenge_ip_ranges: []
+
 traefik_domain: "{{ hostname }}"
 
 traefik_networks:

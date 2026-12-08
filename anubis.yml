@@ -1,0 +1,91 @@
+---
+- name: Configure operating system
+  hosts: anubis
+  become: true
+  vars_files:
+    - secret_group_vars/all.yml
+  roles:
+    - hostname
+    - usegalaxy-eu.dynmotd
+    - geerlingguy.repo-epel
+    - hxr.admin-tools
+    - influxdata.chrony
+    - geerlingguy.docker
+
+- name: Anubis
+  hosts: anubis
+  become: true
+  vars_files:
+    - secret_group_vars/all.yml
+    - secret_group_vars/anubis.yml
+  pre_tasks:
+    - name: Create anubis firewalld service
+      ansible.builtin.copy:
+        dest: /etc/firewalld/services/anubis.xml
+        content: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <service>
+            <short>anubis</short>
+            <description>Anubis proof-of-work bot challenge, reverse proxied by traefik</description>
+            <port protocol="tcp" port="8080"/>
+          </service>
+        mode: "0600"
+        owner: root
+        group: root
+      notify: Reload Firewalld
+    - name: Install docker python library
+      ansible.builtin.pip:
+        name: docker
+        version: 7.1.0
+        # needed for ansible-core >= 2.17
+        # break_system_packages: true
+    - name: Create /etc/anubis
+      ansible.builtin.file:
+        path: /etc/anubis
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+    - name: Deploy anubis policy
+      ansible.builtin.copy:
+        src: files/anubis/botPolicies.yaml
+        dest: /etc/anubis/botPolicies.yaml
+        owner: root
+        group: root
+        mode: "0644"
+    - name: Deploy anubis ed25519 signing key
+      ansible.builtin.copy:
+        content: "{{ anubis_ed25519_private_key_hex }}"
+        dest: /etc/anubis/ed25519.key
+        owner: root
+        group: root
+        mode: "0600"
+  handlers:
+    - name: Reload Firewalld
+      listen: copied_service
+      ansible.builtin.service:
+        name: firewalld
+        state: reloaded
+  roles:
+    - role: usegalaxy_eu.firewall
+      become: true
+    - dj-wasabi.telegraf
+  tasks:
+    - name: Run anubis container
+      community.docker.docker_container:
+        name: anubis
+        image: "ghcr.io/techarohq/anubis:{{ anubis_version }}"
+        restart_policy: unless-stopped
+        network_mode: host
+        env:
+          BIND: ":8080"
+          TARGET: " "
+          POLICY_FNAME: /etc/anubis/botPolicies.yaml
+          PUBLIC_URL: "https://anubis.usegalaxy.eu"
+          COOKIE_DOMAIN: usegalaxy.eu
+          REDIRECT_DOMAINS: "usegalaxy.eu,*.usegalaxy.eu"
+          DYNAMIC_COOKIE_SUFFIX: "false"
+          ED25519_PRIVATE_KEY_HEX_FILE: /etc/anubis/ed25519.key
+        volumes:
+          - /etc/anubis/botPolicies.yaml:/etc/anubis/botPolicies.yaml:ro
+          - /etc/anubis/ed25519.key:/etc/anubis/ed25519.key:ro

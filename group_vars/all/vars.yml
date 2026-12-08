@@ -313,3 +313,92 @@ apollo_env: "GALAXY_WEBAPOLLO_URL={{ GALAXY_WEBAPOLLO_URL }} GALAXY_WEBAPOLLO_US
 #   usrlocal_celerycluster:
 #     - /tmp               -rw,hard,nosuid,nconnect=2      denbi.svm.bwsfs.uni-freiburg.de:/ws01/jwd/tmp
 #     - /opt/galaxy        -rw,hard,nosuid,nconnect=2      denbi.svm.bwsfs.uni-freiburg.de:/ws01/galaxy-sync/main
+
+# AI crawler / agent user agents, single source of truth for:
+#   - templates/galaxy/config/robots.txt.j2        (robots.txt on sn09)
+#   - nginx_rate_limit_crawler_user_agents         (sn09 nginx rate limiting)
+#   - templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2 (traefik anubis routing)
+robots_ai_blocked_crawlers:
+  - GPTBot
+  - ClaudeBot
+  - Claude-SearchBot
+  - CCBot
+  - Google-Extended
+  - Applebot-Extended
+  - Applebot
+  - Facebookbot
+  - Reflectionbot
+  - AIWebIndex
+  - Meta-ExternalAgent
+  - Meta-ExternalFetcher
+  - diffbot
+  - PerplexityBot
+  - Omgili
+  - Omgilibot
+  - webzio-extended
+  - ImagesiftBot
+  - Bytespider
+  - TikTokSpider
+  - Amazonbot
+  - Youbot
+  - SemrushBot
+  - SemrushBot-OCOB
+  - SemrushBot-FT
+  - SemrushBot-ESI
+  - Petalbot
+  - VelenPublicWebCrawler
+  - TurnitinBot
+  - Timpibot
+  - OAI-SearchBot
+  - ICC-Crawler
+  - AI2Bot
+  - AI2Bot-Dolma
+  - DataForSeoBot
+  - AwarioBot
+  - AwarioSmartBot
+  - AwarioRssBot
+  - Google-CloudVertexBot
+  - PanguBot
+  - Kangaroo Bot
+  - Sentibot
+  - img2dataset
+  - Meltwater
+  - Seekr
+  - peer39_crawler
+  - cohere-ai
+  - cohere-training-data-crawler
+  - DuckAssistBot
+  - Scrapy
+  - Cotoyogi
+  - aiHitBot
+  - Factset_spyderbot
+  - FirecrawlAgent
+  - bedrockbot
+  - DeepSeekBot
+  - Google-Firebase
+  - AddSearchBot
+  - bigsur.ai
+  - Brightbot
+  - Crawlspace
+  - EchoboxBot
+  - FriendlyCrawler
+  - LinerBot
+  - Panscient
+  - Panscient.com
+  - Poseidon Research Crawler
+  - SBIntuitionsBot
+  - TerraCotta
+  - Thinkbot
+  - Yak
+  - YandexAdditional
+  - YandexAdditionalBot
+# AI / LLM agents allowed site-wide in robots.txt; excluded from the anubis
+robots_ai_allowed_agents:
+  - Claude-User
+  - Perplexity-User
+  - MistralAI-User
+  - GoogleAgent-Mariner
+  - Google-Agent
+  - Gemini-Deep-Research
+  - Google-NotebookLM
+  - GoogleAgent-URLContext

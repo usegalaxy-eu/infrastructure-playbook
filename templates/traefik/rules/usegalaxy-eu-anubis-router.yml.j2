@@ -1,0 +1,35 @@
+---
+# Rendered by traefik-proxy.yml into files/traefik/rules/usegalaxy-eu-anubis-router.yml
+# (gitignored) - do not edit the rendered file, edit this template.
+#
+# Catch-all challenge router for usegalaxy.eu and its subdomains: requests
+# from blocked AI crawlers (user-agent) or from anubis_challenge_ip_ranges
+# are forwarded to the anubis middleware. Excluded: /api, interactive tool
+# subdomains, and the allowed AI agents (robots_ai_allowed_agents). The
+# user-agent lists are shared with robots.txt and the sn09 nginx rate limit
+# regex, see group_vars/all/vars.yml.
+http:
+  routers:
+    usegalaxy-eu-anubis-rtr:
+      rule: >-
+        (Host(`usegalaxy.eu`) || HostRegexp(`^.+\.usegalaxy\.eu$`))
+        && !PathPrefix(`/api`)
+        && !HostRegexp(`^.+\.ep\.interactivetool\.usegalaxy\.eu$`)
+        && !HeaderRegexp(`User-Agent`, `(?i)({{ robots_ai_allowed_agents | map('regex_escape') | join('|') }})`)
+        && (HeaderRegexp(`User-Agent`, `(?i)({{ robots_ai_blocked_crawlers | map('regex_escape') | join('|') }})`){% if anubis_challenge_ip_ranges | default([]) %} || ClientIP({% for range in anubis_challenge_ip_ranges %}`{{ range }}`{{ ", " if not loop.last }}{% endfor %}){% endif %})
+      service: "usegalaxy-eu"
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: "route53"
+        domains:
+          - main: "usegalaxy.eu"
+            sans:
+              - "*.usegalaxy.eu"
+      middlewares:
+        - anubis
+      # Explicit priority: the rule length changes whenever the user-agent
+      # lists are edited, which would silently re-order this router against
+      # the other usegalaxy.eu routers. 80 sits above usegalaxy-eu-rtr (57)
+      # and sse-rtr (58) but below lite-rtr (100) and gdpr-rtr (109).
+      priority: 80
