@@ -347,6 +347,14 @@ tools:
           exclude_gpu_models: []
           include_gpu_models: ["NVIDIA L40S", "Tesla V100-PCIE-32GB", "Tesla T4"]
 
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_segmentanytreev2/3dtrees_segmentanytreev2/.*:
+    # like 3dtrees_segmentanytree: any GPU model (the image has kernels for V100, T4, L40S, H200 and Blackwell;
+    # flash-attn where supported, fp32 attention elsewhere; peak 7.5 GB GPU memory on 3.4 M-point tiles).
+    # Host memory holds the whole tile: 6.6 GB at 3.4 M points (10 MB LAZ), about 0.5 GB per MB of input.
+    gpus: 1
+    cores: 10
+    mem: min(20 + (input_size * 600 // 1), 120)
+
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
