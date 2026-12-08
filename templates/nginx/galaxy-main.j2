@@ -123,6 +123,21 @@ server {
         {{ x_clacks_overhead() | indent(8, false) }}
     }
 
+    # Every visit to these pages loads the whole client (~20 bundles, ~10 API calls).
+    # Cookieless requests share one bucket (see $rate_limit_cookieless in conf.d/rate_limit.conf).
+    location ~ ^/histories/[^/]+/(graph|export|pages|invocations|extract_workflow)/?$ {
+        limit_req zone=cookieless burst=10 nodelay;
+        limit_req zone=crawler burst=10 nodelay;
+        # limit_req zone=relaxed burst=50 nodelay;
+        limit_req_status 429;
+        limit_req_dry_run on;
+
+        {{ upstream_galaxy() | indent(8, false) }}
+        proxy_set_header Connection         $connection_upgrade;
+
+        {{ x_clacks_overhead() | indent(8, false) }}
+    }
+
     location /api/ {
         # stricter rate limit than the rest of the server; some paths exempt
         # (e.g. uploads, Pulsar job files), see conf.d/rate_limit.conf
