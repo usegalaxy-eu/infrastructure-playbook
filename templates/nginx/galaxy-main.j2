@@ -123,6 +123,20 @@ server {
         {{ x_clacks_overhead() | indent(8, false) }}
     }
 
+    # Every visit to these pages loads the whole client (~20 bundles, ~10 API calls). Anonymous
+    # requests for them share one bucket (see $history_page_limit_key in conf.d/rate_limit.conf).
+    location ~ ^/histories/[^/]+/(graph|export)/?$ {
+        limit_req zone=history_pages burst=10 nodelay;
+        limit_req zone=crawler burst=10 nodelay;
+        # limit_req zone=relaxed burst=50 nodelay;
+        limit_req_status 429;
+
+        {{ upstream_galaxy() | indent(8, false) }}
+        proxy_set_header Connection         $connection_upgrade;
+
+        {{ x_clacks_overhead() | indent(8, false) }}
+    }
+
     location /api/ {
         # stricter rate limit than the rest of the server; some paths exempt
         # (e.g. uploads, Pulsar job files), see conf.d/rate_limit.conf
@@ -253,6 +267,14 @@ server {
 
     location /phinch {
         root /opt;
+    }
+
+    location /static/dist {
+        alias {{ galaxy_server_dir }}/static/dist;
+        expires 24h;
+        # Precompressed .gz siblings are generated in sn09.yml after client builds;
+        # files without one are still compressed on the fly.
+        gzip_static on;
     }
 
     location /static {
