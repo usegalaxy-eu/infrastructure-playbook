@@ -495,8 +495,9 @@ destinations:
         - nemo-pulsar
 
   # 3Dtrees on NEMO 2 (account bw17b010). Pulsar runs queued_drmaa (slurm-drmaa), so sizes are per job:
-  # mem in plain MB, time in hours (see pulsar_nemo_tpv). Images are prepared as .sif on NEMO, named
-  # <tool>_<version>.sif without the wrapper suffix; a missing .sif fails the job.
+  # mem in plain MB, time in hours (see pulsar_nemo_tpv). Apptainer converts each tool's own container
+  # (docker://ghcr.io/... from the wrapper) to a SIF on first use and caches it in APPTAINER_CACHEDIR,
+  # so no image is prepared by hand.
   pulsar_nemo_3dtrees_tpv:
     inherits: pulsar_default
     runner: pulsar_eu_nemo_3dtrees
@@ -507,6 +508,8 @@ destinations:
     env:
       APPTAINER_CACHEDIR: /work/classic/fr_kg1074-pulsar/container_cache
       SINGULARITY_CACHEDIR: /work/classic/fr_kg1074-pulsar/container_cache
+      # unpack images on the node's local disk (3.4 TB /tmp), not in the job directory on /work
+      APPTAINER_TMPDIR: /tmp
       # pulsar_default sets LC_ALL: C, under which R cannot pass the UTF-8 CRS text to gdalbuildvrt (3Dtrees Raster)
       LC_ALL: C.UTF-8
     params:
@@ -519,10 +522,10 @@ destinations:
       singularity_volumes: "$job_directory:rw,$tool_directory:ro,$job_directory/outputs:rw,$working_directory:rw"
       # our tools write to /tmp as they can under Docker; Galaxy's Singularity call leaves it read-only
       singularity_run_extra_arguments: "--bind \"$_GALAXY_JOB_TMP_DIR:/tmp\""
-      container_override:
-        - type: singularity
-          shell: /bin/sh
-          identifier: "/work/classic/fr_kg1074-pulsar/container_cache/{tool.id.split('/')[-2]}_{tool.version.split('+')[0]}.sif"
+      # explicit_singularity also takes Docker containers (as docker://); pulsar_default's explicit +
+      # mulled_singularity would leave a Docker-only wrapper without a container
+      container_resolvers:
+        - type: explicit_singularity
     scheduling:
       require:
         - nemo-3dtrees
