@@ -211,6 +211,10 @@ traefik_containers:
         published_port: "{{ traefik_osiris_ssh_port.port }}"
         protocol: "{{ traefik_osiris_ssh_port.protocol }}"
         mode: host
+      - target_port: 16686
+        published_port: 16686
+        protocol: tcp
+        mode: host
 
     secrets:
       - secret_name: aws_shared_credentials
@@ -224,6 +228,8 @@ traefik_containers:
     mode: replicated
     networks:
       - traefik
+    commands:
+      - "--set=query.base-path=/jaeger"
     labels:
       "traefik.enable": "true"
       "traefik.http.routers.jaeger.rule": "Host(`traefik.{{ tailscale_domain }}`) && PathPrefix(`/jaeger`)"
@@ -232,10 +238,9 @@ traefik_containers:
       "traefik.http.routers.jaeger.tls": "true"
       "traefik.http.routers.jaeger.tls.certresolver": "ts"
       "traefik.http.routers.jaeger.tls.domains[0].main": "traefik.{{ tailscale_domain }}"
-      "traefik.http.routers.jaeger.middlewares": "jaeger-tsonly,jaeger-strip"
+      "traefik.http.routers.jaeger.middlewares": "jaeger-tsonly"
       "traefik.http.services.jaeger-ui.loadbalancer.server.port": "16686"
       "traefik.http.middlewares.jaeger-tsonly.ipallowlist.sourcerange": "100.64.0.0/10,fd7a:115c:a1e0::/48"
-      "traefik.http.middlewares.jaeger-strip.stripprefix.prefixes": "/jaeger"
 
   - name: whoami
     image: "traefik/whoami"
