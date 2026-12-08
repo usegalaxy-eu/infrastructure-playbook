@@ -125,7 +125,7 @@ server {
 
     # Every visit to these pages loads the whole client (~20 bundles, ~10 API calls). Anonymous
     # requests for them share one bucket (see $history_page_limit_key in conf.d/rate_limit.conf).
-    location ~ ^/histories/[^/]+/(graph|export)/?$ {
+    location ~ ^/histories/[^/]+/(graph|export|pages)/?$ {
         limit_req zone=history_pages burst=10 nodelay;
         limit_req zone=crawler burst=10 nodelay;
         # limit_req zone=relaxed burst=50 nodelay;
