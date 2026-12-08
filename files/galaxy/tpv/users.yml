@@ -8,6 +8,14 @@ users:
         scheduling:
           require:
             - nemo-3dtrees
+  processor_flex@3dtrees.earth:  # 3Dtrees processing account for the flex Pulsar servers
+    rules:
+      - id: flex-3dtrees-tools
+        if: |
+          tool.id.startswith('toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_')
+        scheduling:
+          require:
+            - flex-3dtrees
   dmitrijs.sizovs@gmail.com:
     rules:
       - id: claix-pulsar-test
