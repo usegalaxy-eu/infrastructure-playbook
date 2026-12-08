@@ -222,6 +222,11 @@ traefik_containers:
     url: "https://traefik.{{ tailscale_domain }}/jaeger/"
     replicas: 1
     mode: replicated
+    publish:
+      - target_port: 16686
+        published_port: 16686
+        protocol: tcp
+        mode: host
     networks:
       - traefik
     labels:
