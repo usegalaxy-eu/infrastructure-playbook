@@ -178,6 +178,37 @@
         mode: "0644"
 
   post_tasks:
+    # Write a .gz next to every compressible static bundle so nginx's gzip_static can serve
+    # precompressed files instead of compressing multi-MB bundles on the fly per request.
+    # Everything is recompressed on every run because nginx serves an existing .gz without
+    # comparing its mtime to the original.
+    - name: Remove precompressed static files whose original is gone
+      become: true
+      become_user: "{{ galaxy_user.name }}"
+      ansible.builtin.shell: |
+        set -o pipefail
+        find {{ galaxy_server_dir }}/static/dist -type f -name '*.gz' -print0 |
+          while IFS= read -r -d '' f; do
+            [ -e "${f%.gz}" ] || { rm -f "$f" && echo "$f"; }
+          done
+      args:
+        executable: /bin/bash
+      register: __galaxy_stale_gz_result
+      changed_when: __galaxy_stale_gz_result.stdout != ""
+
+    - name: Precompress Galaxy static bundles for nginx gzip_static
+      become: true
+      become_user: "{{ galaxy_user.name }}"
+      ansible.builtin.shell: |
+        set -o pipefail
+        find {{ galaxy_server_dir }}/static/dist -type f -size +1k \
+            \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.json' -o -name '*.svg' \
+               -o -name '*.html' -o -name '*.txt' -o -name '*.wasm' -o -name '*.map' \) -print0 |
+          xargs -0 -r -n 64 -P 4 gzip -9 -k -f -n
+      args:
+        executable: /bin/bash
+      changed_when: true
+
     - name: Write Galaxy __galaxy_client_build_version and __galaxy_current_commit_id
       delegate_to: 127.0.0.1
       ansible.builtin.copy:
