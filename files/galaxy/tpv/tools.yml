@@ -376,6 +376,12 @@ tools:
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_smart_tile/3dtrees_smart_tile/.*:
     cores: 10
     mem: min(max(2,(input_size * 2)), 200)
+    rules:
+      - id: smart_tile_nemo_memory
+        # Pulsar jobs get no OOM resubmission (PulsarJobRunner.finish_job never reaches
+        # _handle_runner_state), so the NEMO runs start with the headroom EU reaches by retrying
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 4), 200)
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_potree/3dtrees_potree/.*:
     cores: 10
@@ -406,6 +412,11 @@ tools:
     # Windows hold at most about 50 M points, so the largest task needs about 10 GiB whatever the size;
     # 16 GB covers it, and the size term buys parallel workers (10 workers on dense COPCs need ~50 GB)
     mem: min(16 + (input_size * 4), 64)
+    rules:
+      - id: raster_nemo_memory
+        # as for SmartTile: no OOM resubmission on Pulsar, so NEMO jobs start with more headroom
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(32, 16 + input_size * 6), 128)
 
   toolshed.g2.bx.psu.edu/repos/imgteam/libcarna_render/libcarna_render/.*:
     inherits: _basic_docker_tool
