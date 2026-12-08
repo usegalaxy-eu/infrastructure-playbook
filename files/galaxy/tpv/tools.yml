@@ -347,6 +347,16 @@ tools:
           exclude_gpu_models: []
           include_gpu_models: ["NVIDIA L40S", "Tesla V100-PCIE-32GB", "Tesla T4"]
 
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_segmentanytreev2/3dtrees_segmentanytreev2/.*:
+    # SegmentAnyTreeV2 2.0.0 peaks at 7.5 GB of GPU memory on 3.4 M-point tiles and uses fp32 attention
+    # where flash-attn cannot run (T4, V100); host memory was 6.6 GB at 3.4 M points and grows with the tile
+    gpus: 1
+    cores: 10
+    mem: 32
+    context:
+      exclude_gpu_models: []
+      include_gpu_models: ["NVIDIA L40S", "Tesla V100-PCIE-32GB", "Tesla T4"]
+
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
