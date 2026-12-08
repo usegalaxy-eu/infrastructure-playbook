@@ -285,5 +285,5 @@ ftp_firewall_rules:
 traefik_tcp_connlimit_firewall_rules_tag: CONNLIMIT
 traefik_tcp_connlimit_firewall_rules:
   - name: "{{ traefik_tcp_connlimit_firewall_rules_tag }}_COUNT"
-    rule: "ipv4 mangle PREROUTING 0 -i ens192 -p tcp --dport 443 --syn -m connlimit --connlimit-above {{ traefik_tcp_connlimit_per_ip }} --connlimit-mask 32 --connlimit-saddr -j DROP"
+    rule: "ipv4 mangle PREROUTING 0 -i ens192 ! -s 132.230.68.0/24 -p tcp --dport 443 --syn -m connlimit --connlimit-above {{ traefik_tcp_connlimit_per_ip }} --connlimit-mask 32 --connlimit-saddr -j DROP"
 traefik_tcp_connlimit_per_ip: 60
