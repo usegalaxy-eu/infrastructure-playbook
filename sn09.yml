@@ -187,6 +187,7 @@
         mode: "0750"
 
     - name: Sync precompressed Galaxy static bundles for nginx gzip_static
+      become: true
       become_user: "{{ galaxy_user.name }}"
       ansible.builtin.shell: |
         set -euo pipefail
