@@ -130,7 +130,6 @@ server {
         limit_req zone=crawler burst=10 nodelay;
         # limit_req zone=relaxed burst=50 nodelay;
         limit_req_status 429;
-        limit_req_dry_run on;
 
         {{ upstream_galaxy() | indent(8, false) }}
         proxy_set_header Connection         $connection_upgrade;
