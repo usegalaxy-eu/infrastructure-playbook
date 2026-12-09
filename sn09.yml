@@ -178,89 +178,6 @@
         mode: "0644"
 
   post_tasks:
-    - name: Ensure nginx gzip cache directory exists
-      ansible.builtin.file:
-        path: "{{ nginx_cache_dir }}/gzip_static"
-        state: directory
-        owner: "{{ galaxy_user.name }}"
-        group: "{{ galaxy_group.name }}"
-        mode: "0750"
-
-    - name: Sync precompressed Galaxy static bundles for nginx gzip_static
-      become: true
-      become_user: "{{ galaxy_user.name }}"
-      ansible.builtin.shell: |
-        set -euo pipefail
-        umask 0027
-
-        src_root="{{ galaxy_server_dir }}/static/dist"
-        gz_root="{{ nginx_cache_dir }}/gzip_static/static/dist"
-        tmp_dir="{{ nginx_cache_dir }}/gzip_static/.tmp"
-        exts=(js mjs css json svg html txt wasm map)
-        # Skip files <= 1 KiB: they already fit in a single TCP packet and often
-        # grow after the gzip header/trailer; nginx serves them via the fallback.
-        min_size_bytes=1024
-        mkdir -p "$gz_root" "$tmp_dir"
-
-        extension_allowed() {
-          local f="$1" ext
-          for ext in "${exts[@]}"; do
-            [[ "$f" == *."$ext" ]] && return 0
-          done
-          return 1
-        }
-
-        compress() {
-          set -euo pipefail
-          umask 0027
-          local src rel dst tmp
-          for src in "$@"; do
-            rel="${src#"${src_root}/"}"
-            dst="${gz_root}/${rel}.gz"
-            # Recompress if missing or mtime differs (handles both upgrades and rollbacks).
-            if [ -f "$dst" ] && ! [ "$src" -nt "$dst" ] && ! [ "$dst" -nt "$src" ]; then
-              continue
-            fi
-            mkdir -p "${dst%/*}"
-            tmp=$(mktemp "${tmp_dir}/gz.XXXXXX")
-            if gzip -9 -n -c "$src" > "$tmp" && touch -r "$src" "$tmp" && chmod 0640 "$tmp" && mv -f "$tmp" "$dst"; then
-              echo "compressed: $dst"
-            else
-              rm -f "$tmp"
-              return 1
-            fi
-          done
-        }
-        export src_root gz_root tmp_dir
-        export -f compress
-
-        # Clear leftover temp files from any interrupted run.
-        find "$tmp_dir" -mindepth 1 -delete
-
-        # Prune .gz files whose source is gone, <= min_size_bytes, or outside the allowlist.
-        find "$gz_root" -type f -name '*.gz' -print0 |
-          while IFS= read -r -d '' f; do
-            rel="${f#"${gz_root}/"}"
-            src="${src_root}/${rel%.gz}"
-            if ! { [ -f "$src" ] && [ "$(stat -c %s "$src")" -gt "$min_size_bytes" ] && extension_allowed "$src"; }; then
-              rm -f "$f" && echo "removed: $f"
-            fi
-          done
-        find "$gz_root" -mindepth 1 -type d -empty -delete
-
-        # Incrementally precompress bundles; stage on the same filesystem so nginx
-        # never serves partial .gz files.
-        find_expr=()
-        for ext in "${exts[@]}"; do
-          find_expr+=(-o -name "*.${ext}")
-        done
-        find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -print0 |
-          xargs -0 -r -n 16 -P 4 bash -c 'compress "$@"' _
-      args:
-        executable: /bin/bash
-      register: __galaxy_precompress_gz_result
-      changed_when: __galaxy_precompress_gz_result.stdout | length > 0
-
     - name: Write Galaxy __galaxy_client_build_version and __galaxy_current_commit_id
       delegate_to: 127.0.0.1
       ansible.builtin.copy:
@@ -514,6 +431,8 @@
         galaxy_fetch_dependencies: true
         galaxy_build_client: true
         galaxy_client_make_target: client-production
+
+    - usegalaxy-eu.nginx-gzip-static # Precompress /static/dist bundles right after client builds
 
     - usegalaxy_eu.tpv_auto_lint
     - galaxyproject.tiaas2

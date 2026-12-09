@@ -1,0 +1,63 @@
+---
+- name: Ensure nginx gzip cache directory exists
+  ansible.builtin.file:
+    path: "{{ nginx_cache_dir }}/gzip_static"
+    state: directory
+    owner: "{{ galaxy_user.name }}"
+    group: "{{ galaxy_group.name }}"
+    mode: "0750"
+
+- name: Precompress Galaxy static bundles for nginx gzip_static
+  become: true
+  become_user: "{{ galaxy_user.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 0027
+
+    src_root="{{ galaxy_server_dir }}/static/dist"
+    base="{{ nginx_cache_dir }}/gzip_static"
+
+    # Skip if nothing under static/dist changed since the last build.
+    stamp=$(find "$src_root" -type f -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
+    if [ -f "${base}/current/.stamp" ] && [ "$(cat "${base}/current/.stamp")" = "$stamp" ]; then
+      exit 0
+    fi
+
+    next_name="build.$$"
+    next="${base}/${next_name}"
+    trap 'rm -rf "$next"' EXIT
+    mkdir -p "${next}/static/dist"
+
+    # Precompress compressible files > 1 KiB; smaller ones are served uncompressed via fallback.
+    find "$src_root" -type f -size +1024c \
+      \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.json' -o -name '*.svg' \
+         -o -name '*.html' -o -name '*.txt' -o -name '*.wasm' -o -name '*.map' \) -print0 |
+      xargs -0 -r -n 16 -P 4 bash -c '
+        set -euo pipefail
+        umask 0027
+        src_root=$1; dst_root=$2; shift 2
+        for src in "$@"; do
+          dst="${dst_root}/${src#"${src_root}/"}.gz"
+          mkdir -p "${dst%/*}"
+          gzip -9 -n -c "$src" > "$dst"
+          touch -r "$src" "$dst"
+        done
+      ' _ "$src_root" "${next}/static/dist"
+
+    printf '%s\n' "$stamp" > "${next}/.stamp"
+    ln -sfn "$next_name" "${base}/current.new"
+    mv -Tf "${base}/current.new" "${base}/current"
+    trap - EXIT
+
+    # Remove previous build directories and any leftovers from interrupted runs.
+    for d in "${base}"/build.*; do
+      if [ -d "$d" ] && [ "${d##*/}" != "$next_name" ]; then
+        rm -rf "$d"
+      fi
+    done
+
+    echo "rebuilt: $stamp"
+  args:
+    executable: /bin/bash
+  register: __galaxy_precompress_gz_result
+  changed_when: __galaxy_precompress_gz_result.stdout | length > 0
