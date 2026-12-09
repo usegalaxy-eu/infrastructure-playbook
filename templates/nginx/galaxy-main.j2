@@ -256,7 +256,7 @@ server {
     }
 
     location /static/dist/ {
-        root {{ nginx_cache_dir }}/gzip_static/current;
+        root {{ nginx_gzip_static_cache_dir }}/current;
         expires 24h;
         gzip_static on;
         log_not_found off;

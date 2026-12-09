@@ -222,6 +222,7 @@ nginx_flavor: ''
 nginx_cache_dir: /var/cache/nginx
 nginx_gzip_static_owner: "{{ galaxy_user.name }}"
 nginx_gzip_static_group: "{{ galaxy_group.name }}"
+nginx_gzip_static_cache_dir: "{{ nginx_cache_dir }}/gzip_static"
 
 # Rate limiting via NGINX
 # (see templates/nginx/conf.d/rate_limit.conf.j2, templates/nginx/galaxy-main.j2)
