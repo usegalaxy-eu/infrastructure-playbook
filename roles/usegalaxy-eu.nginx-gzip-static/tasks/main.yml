@@ -19,8 +19,13 @@
     exts=(js mjs css json svg html txt wasm map)
     min_size_bytes=1024
 
-    # Skip if nothing under static/dist changed since the last build.
-    stamp=$(find "$src_root" -type f -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
+    find_expr=()
+    for ext in "${exts[@]}"; do
+      find_expr+=(-o -name "*.${ext}")
+    done
+
+    # Skip if none of the compressible files (> min_size_bytes, allowlisted) changed.
+    stamp=$(find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
     if [ -f "${base}/current/.stamp" ] && [ "$(cat "${base}/current/.stamp")" = "$stamp" ]; then
       exit 0
     fi
@@ -46,10 +51,6 @@
     export -f compress
 
     # Precompress compressible files > 1 KiB; smaller ones are served uncompressed via fallback.
-    find_expr=()
-    for ext in "${exts[@]}"; do
-      find_expr+=(-o -name "*.${ext}")
-    done
     find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -print0 |
       xargs -0 -r -n 16 -P 4 bash -c 'compress "$@"' _
 
