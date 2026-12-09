@@ -251,10 +251,9 @@
         # never serves partial .gz files.
         find_expr=()
         for ext in "${exts[@]}"; do
-          [ "${#find_expr[@]}" -gt 0 ] && find_expr+=(-o)
-          find_expr+=(-name "*.${ext}")
+          find_expr+=(-o -name "*.${ext}")
         done
-        find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]}" \) -print0 |
+        find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -print0 |
           xargs -0 -r -n 16 -P 4 bash -c 'compress "$@"' _
       args:
         executable: /bin/bash
