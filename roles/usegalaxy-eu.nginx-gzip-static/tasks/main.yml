@@ -16,6 +16,7 @@
 
     src_root="{{ galaxy_server_dir }}/static/dist"
     base="{{ nginx_cache_dir }}/gzip_static"
+    exts=(js mjs css json svg html txt wasm map)
 
     # Skip if nothing under static/dist changed since the last build.
     stamp=$(find "$src_root" -type f -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
@@ -29,9 +30,11 @@
     mkdir -p "${next}/static/dist"
 
     # Precompress compressible files > 1 KiB; smaller ones are served uncompressed via fallback.
-    find "$src_root" -type f -size +1024c \
-      \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.json' -o -name '*.svg' \
-         -o -name '*.html' -o -name '*.txt' -o -name '*.wasm' -o -name '*.map' \) -print0 |
+    find_expr=()
+    for ext in "${exts[@]}"; do
+      find_expr+=(-o -name "*.${ext}")
+    done
+    find "$src_root" -type f -size +1024c \( "${find_expr[@]:1}" \) -print0 |
       xargs -0 -r -n 16 -P 4 bash -c '
         set -euo pipefail
         umask 0027
