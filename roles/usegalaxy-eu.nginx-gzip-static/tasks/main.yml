@@ -3,13 +3,13 @@
   ansible.builtin.file:
     path: "{{ nginx_cache_dir }}/gzip_static"
     state: directory
-    owner: "{{ galaxy_user.name }}"
-    group: "{{ galaxy_group.name }}"
+    owner: "{{ nginx_gzip_static_owner }}"
+    group: "{{ nginx_gzip_static_group }}"
     mode: "0750"
 
 - name: Precompress Galaxy static bundles for nginx gzip_static
   become: true
-  become_user: "{{ galaxy_user.name }}"
+  become_user: "{{ nginx_gzip_static_owner }}"
   ansible.builtin.shell: |
     set -euo pipefail
     umask 0027
