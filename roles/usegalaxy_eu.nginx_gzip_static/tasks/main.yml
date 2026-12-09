@@ -16,7 +16,7 @@
 
     src_root="{{ galaxy_server_dir }}/static/dist"
     base="{{ nginx_gzip_static_cache_dir }}"
-    exts=(js mjs css json svg html txt wasm map)
+    exts=({{ nginx_gzip_static_extensions | map('quote') | join(' ') }})
     min_size_bytes=1024
 
     find_expr=()
