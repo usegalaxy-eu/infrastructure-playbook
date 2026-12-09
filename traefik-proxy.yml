@@ -96,6 +96,15 @@
     - secret_group_vars/traefik.yml
     - secret_group_vars/keys.yml
   pre_tasks:
+    - name: Render anubis catch-all router rule
+      ansible.builtin.template:
+        src: templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2
+        dest: files/traefik/rules/usegalaxy-eu-anubis-router.yml
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
     - name: Install ansible dependencies
       ansible.builtin.package:
         name: "{{ item }}"

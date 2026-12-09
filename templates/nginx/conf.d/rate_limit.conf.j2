@@ -64,8 +64,9 @@ map $rate_limit_path_exempt$rate_limit_network_exempt $rate_limit_key {
 }
 
 # All matching crawlers share a single bucket, so a misbehaving bot cannot
-# get a fresh allowance by rotating API keys, cookies or IPs. Keep the list
-# in sync with files/galaxy/config/robots.txt.
+# get a fresh allowance by rotating API keys, cookies or IPs. The list is
+# derived from robots_ai_blocked_crawlers (group_vars/all/vars.yml), which is
+# also rendered into robots.txt.
 map $http_user_agent $rate_limit_crawler {
     default '';
     '~*{{ nginx_rate_limit_crawler_user_agents }}' 'crawler';

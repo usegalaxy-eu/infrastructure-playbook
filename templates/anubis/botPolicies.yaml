@@ -1,0 +1,35 @@
+# Anubis policy for usegalaxy.eu, deployed by anubis.yml.
+#
+# The decision of which requests reach anubis at all (blocked AI crawlers by
+# user-agent or IP range) is made in traefik, see
+# templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2. This policy is a
+# minimal catch-all: everything that arrives here gets challenged.
+#
+# An empty checker list would match every request (AND semantics over zero
+# checkers, see lib/policy/checker/checker.go in the anubis source), but
+# config validation requires at least one matcher per bot, so match any path.
+#
+# No ALLOW rules on purpose: header/range presence checks are forgeable, so
+# allow-listing them here would let bots bypass the challenge.
+store:
+  backend: memory
+  parameters: {}
+
+bots:
+  - name: catch-all
+    action: CHALLENGE
+    path_regex: ".*"
+
+thresholds:
+  # By default Anubis ships with the following thresholds:
+  - name: minimal-suspicion # This client is likely fine, its soul is lighter than a feather
+    expression: weight <= 0
+    challenge:
+      algorithm: sha256
+      difficulty: 16
+
+# forwardAuth treats any 2xx as "authenticated". The default DENY status of
+# 200 would therefore turn denies into passes; force 403.
+status_codes:
+  CHALLENGE: 200
+  DENY: 403

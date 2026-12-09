@@ -1,0 +1,19 @@
+---
+# Docker
+docker_service_state: started
+docker_service_enabled: true
+
+hostname: anubis.galaxyproject.eu
+
+anubis_version: v1.28.2
+
+# Firewall: only traefik may reach anubis (tcp/8080 via the anubis firewalld
+# service, see anubis.yml). No public services; admin access comes via the
+# trusted zone (see roles/usegalaxy_eu.firewall/defaults/main.yml).
+firewall_public_services: []
+firewall_internal_services:
+  - anubis
+firewall_ip_prefix_internal:
+  - 10.4.68.0/24        # snXX subnet incl. VMs (traefik.bi.privat)
+  - 132.230.103.37/32   # traefik public
+  - 100.91.215.93/32    # traefik tailscale
