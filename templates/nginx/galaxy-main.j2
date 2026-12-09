@@ -1,4 +1,4 @@
-proxy_cache_path {{ nginx_cache_dir }} levels=1:2 keys_zone=galaxy:50m max_size=5g inactive=12h use_temp_path=off;
+proxy_cache_path {{ nginx_cache_dir }}/proxy_cache levels=1:2 keys_zone=galaxy:50m max_size=5g inactive=12h use_temp_path=off;
 
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -255,12 +255,19 @@ server {
         root /opt;
     }
 
-    location /static/dist {
-        alias {{ galaxy_server_dir }}/static/dist;
+    location /static/dist/ {
+        root {{ nginx_cache_dir }}/gzip_static;
         expires 24h;
-        # Precompressed .gz siblings are generated in sn09.yml after client builds;
-        # files without one are still compressed on the fly.
         gzip_static on;
+        log_not_found off;
+        recursive_error_pages on;
+        error_page 404 = @static_dist_uncompressed;
+    }
+
+    location @static_dist_uncompressed {
+        root {{ galaxy_server_dir }};
+        expires 24h;
+        gzip_static off;
     }
 
     location /static {
