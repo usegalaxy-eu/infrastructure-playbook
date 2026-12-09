@@ -28,7 +28,22 @@
     next_name="build.$$"
     next="${base}/${next_name}"
     trap 'rm -rf "$next"' EXIT
-    mkdir -p "${next}/static/dist"
+    dst_root="${next}/static/dist"
+    mkdir -p "$dst_root"
+
+    compress() {
+      set -euo pipefail
+      umask 0027
+      local src dst
+      for src in "$@"; do
+        dst="${dst_root}/${src#"${src_root}/"}.gz"
+        mkdir -p "${dst%/*}"
+        gzip -9 -n -c "$src" > "$dst"
+        touch -r "$src" "$dst"
+      done
+    }
+    export src_root dst_root
+    export -f compress
 
     # Precompress compressible files > 1 KiB; smaller ones are served uncompressed via fallback.
     find_expr=()
@@ -36,17 +51,7 @@
       find_expr+=(-o -name "*.${ext}")
     done
     find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -print0 |
-      xargs -0 -r -n 16 -P 4 bash -c '
-        set -euo pipefail
-        umask 0027
-        src_root=$1; dst_root=$2; shift 2
-        for src in "$@"; do
-          dst="${dst_root}/${src#"${src_root}/"}.gz"
-          mkdir -p "${dst%/*}"
-          gzip -9 -n -c "$src" > "$dst"
-          touch -r "$src" "$dst"
-        done
-      ' _ "$src_root" "${next}/static/dist"
+      xargs -0 -r -n 16 -P 4 bash -c 'compress "$@"' _
 
     printf '%s\n' "$stamp" > "${next}/.stamp"
     ln -sfn "$next_name" "${base}/current.new"
