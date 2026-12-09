@@ -361,6 +361,18 @@ tools:
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
+    rules:
+      - id: standardization_nemo_memory
+        # no OOM resubmission on Pulsar; on 9 Dec 2026 36 NEMO jobs were killed at the flat 4 GB
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 4), 128)
+
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_sidecar/3dtrees_sidecar/.*:
+    rules:
+      - id: sidecar_nemo_memory
+        # no OOM resubmission on Pulsar; NEMO Sidecar jobs were killed at the default memory on 9 Dec 2026
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 4), 128)
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_detailview/3dtrees_detailview/.*:
     gpus: 1
