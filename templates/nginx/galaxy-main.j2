@@ -268,15 +268,18 @@ server {
         root {{ galaxy_server_dir }};
         expires 24h;
         gzip_static off;
-        try_files $uri @static_dist_upstream;
-    }
-
-    location @static_dist_upstream {
-        {{ upstream_galaxy() | indent(8, false) }}
-        {{ upstream_galaxy_cache() | indent(8, false) }}
+        try_files $uri @static_upstream;
     }
 
     location /static {
+        # passthrough via error page
+        # consumes one internal redirect (uri_changes)
+        recursive_error_pages on;
+        error_page 418 = @static_upstream;
+        return 418;
+    }
+
+    location @static_upstream {
         {{ upstream_galaxy() | indent(8, false) }}
         {{ upstream_galaxy_cache() | indent(8, false) }}
     }
