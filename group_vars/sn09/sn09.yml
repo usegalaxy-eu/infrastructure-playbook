@@ -291,8 +291,8 @@ galaxy_systemd_memory_limit: 35
 galaxy_systemd_memory_limit_handler: 40
 galaxy_systemd_memory_limit_workflow: 15
 
-galaxy_systemd_gunicorn_max_requests: 25920000  # 24h assuming 300 Requests per second
-galaxy_systemd_gunicorn_max_requests_jitter: 3240000  # 3h assuming 300 Requests per second
+galaxy_systemd_gunicorn_max_requests: "{{ (300 * 3600 * 20) // (galaxy_systemd_gunicorn_workers * galaxy_systemd_gunicorns) }}"  # 20h assuming 300 requests per second
+galaxy_systemd_gunicorn_max_requests_jitter: "{{ (300 * 3600 * 3) // (galaxy_systemd_gunicorn_workers * galaxy_systemd_gunicorns) }}"  # 3h assuming 300 requests per second
 
 # gie_proxy
 gie_proxy_dir: '{{ galaxy_root }}/gie-proxy/proxy'
