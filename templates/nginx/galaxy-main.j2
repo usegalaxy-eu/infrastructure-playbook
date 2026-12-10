@@ -1,4 +1,4 @@
-proxy_cache_path {{ nginx_cache_dir }} levels=1:2 keys_zone=galaxy:50m max_size=5g inactive=12h use_temp_path=off;
+proxy_cache_path {{ nginx_cache_dir }}/proxy_cache levels=1:2 keys_zone=galaxy:50m max_size=5g inactive=12h use_temp_path=off;
 
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -269,7 +269,31 @@ server {
         root /opt;
     }
 
+    location /static/dist/ {
+        root {{ nginx_gzip_static_cache_dir }}/current;
+        expires 24h;
+        gzip_static on;
+        log_not_found off;
+        recursive_error_pages on;
+        error_page 404 = @static_dist_uncompressed;
+    }
+
+    location @static_dist_uncompressed {
+        root {{ galaxy_server_dir }};
+        expires 24h;
+        gzip_static off;
+        try_files $uri @static_upstream;
+    }
+
     location /static {
+        # passthrough via error page
+        # consumes one internal redirect (uri_changes)
+        recursive_error_pages on;
+        error_page 418 = @static_upstream;
+        return 418;
+    }
+
+    location @static_upstream {
         {{ upstream_galaxy() | indent(8, false) }}
         {{ upstream_galaxy_cache() | indent(8, false) }}
     }
