@@ -332,6 +332,12 @@ tools:
     gpus: 1
     cores: 10
     mem: 20
+    context:
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 20
+      nemo_minutes_per_gb: 2040
+      nemo_min_minutes_base: 15
+      nemo_min_minutes_per_gb: 1360
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_forestmamba/3dtrees_forestmamba/.*:
     gpus: 1
@@ -340,6 +346,11 @@ tools:
     context:
       exclude_gpu_models: ["Tesla T4"]
       include_gpu_models: ["NVIDIA L40S", "Tesla V100-PCIE-32GB"]
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 40
+      nemo_minutes_per_gb: 1700
+      nemo_min_minutes_base: 25
+      nemo_min_minutes_per_gb: 860
     rules:
       - if: helpers.tool_version_gte(tool, '1.0.2')
         # 1.0.2 keeps the point tile on the CPU and peaks below 10 GB of GPU memory, so the 16 GB T4 fits
@@ -350,15 +361,40 @@ tools:
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
+    rules:
+      - id: standardization_nemo_memory
+        # no OOM resubmission on Pulsar; on 9 Dec 2026 NEMO jobs were killed at the flat 4 GB, and
+        # 3 GB inputs still at 12-14.5 GB, so 12 GB per input GB
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 12), 240)
+
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_sidecar/3dtrees_sidecar/.*:
+    rules:
+      - id: sidecar_nemo_memory
+        # no OOM resubmission on Pulsar; NEMO Sidecar jobs were killed at the default memory on 9 Dec 2026
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 4), 128)
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_detailview/3dtrees_detailview/.*:
     gpus: 1
     cores: 8
     mem: 20
+    context:
+      # NEMO walltime in minutes = base + per_gb * input GB, from 300 EU runs each (Nov-Dec 2026)
+      nemo_minutes_base: 10
+      nemo_minutes_per_gb: 120
+      nemo_min_minutes_base: 5
+      nemo_min_minutes_per_gb: 80
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_smart_tile/3dtrees_smart_tile/.*:
     cores: 10
     mem: min(max(2,(input_size * 2)), 200)
+    rules:
+      - id: smart_tile_nemo_memory
+        # Pulsar jobs get no OOM resubmission (PulsarJobRunner.finish_job never reaches
+        # _handle_runner_state), so the NEMO runs start with the headroom EU reaches by retrying
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(8, input_size * 4), 200)
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_potree/3dtrees_potree/.*:
     cores: 10
@@ -389,6 +425,11 @@ tools:
     # Windows hold at most about 50 M points, so the largest task needs about 10 GiB whatever the size;
     # 16 GB covers it, and the size term buys parallel workers (10 workers on dense COPCs need ~50 GB)
     mem: min(16 + (input_size * 4), 64)
+    rules:
+      - id: raster_nemo_memory
+        # as for SmartTile: no OOM resubmission on Pulsar, so NEMO jobs start with more headroom
+        if: user is not None and user.email == 'processor_nemo@3dtrees.earth'
+        mem: min(max(32, 16 + input_size * 6), 128)
 
   toolshed.g2.bx.psu.edu/repos/imgteam/libcarna_render/libcarna_render/.*:
     inherits: _basic_docker_tool
