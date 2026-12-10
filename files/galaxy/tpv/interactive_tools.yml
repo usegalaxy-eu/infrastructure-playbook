@@ -58,6 +58,8 @@ tools:
     params:
       # the USER_ID & GROUP_ID are stritcly needed - also because we have NFS root-squash enabled
       docker_run_extra_arguments: " -e USER_ID=999 -e GROUP_ID=999 "
+    cores: 2
+    mem: 8
 
   interactive_tool_blobtoolkit:
     env:
