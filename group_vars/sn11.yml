@@ -51,20 +51,20 @@ postgresql_conf:
   - max_connections: 2048
   - shared_buffers: '128GB'
   - effective_cache_size: '384GB'
-  - maintenance_work_mem: '2GB'
+  - maintenance_work_mem: '8GB'
   - checkpoint_completion_target: 0.9
-  - wal_buffers: 16MB
-  - default_statistics_target: 100
+  - wal_buffers: 128MB
+  - default_statistics_target: 200
   - random_page_cost: 1.1
-  - effective_io_concurrency: 200
-  - work_mem: 132MB
+  - effective_io_concurrency: 400
+  - work_mem: 16MB
   - huge_pages: try
-  - min_wal_size: 2GB
-  - max_wal_size: 4GB
-  - max_worker_processes: 128
-  - max_parallel_workers_per_gather: 64
-  - max_parallel_workers: 128
-  - max_parallel_maintenance_workers: 64
+  - min_wal_size: 4GB
+  - max_wal_size: 16GB
+  - max_worker_processes: 48
+  - max_parallel_workers_per_gather: 8
+  - max_parallel_workers: 48
+  - max_parallel_maintenance_workers: 8
   - temp_buffers: '64MB'
   - max_prepared_transactions: 100
   # the following line throws an error in v13
