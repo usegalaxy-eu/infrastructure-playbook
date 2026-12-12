@@ -4,7 +4,9 @@
     src: "{{ osiris_www_dir }}/{{ item }}"
     dest: "/var/tmp/{{ item }}"
     remote_src: true
-    mode: preserve
+    owner: "apache"
+    group: "apache"
+    mode: "0640"
   loop: "{{ osiris_locally_modified_files }}"
 
 - name: "Reset known tracked files to HEAD"
@@ -34,7 +36,9 @@
     src: "/var/tmp/{{ item }}"
     dest: "{{ osiris_www_dir }}/{{ item }}"
     remote_src: true
-    mode: preserve
+    owner: "apache"
+    group: "apache"
+    mode: "0640"
   loop: "{{ osiris_locally_modified_files }}"
 
 - name: "Remove backed-up files in temporary location"
