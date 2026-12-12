@@ -49,6 +49,8 @@ osiris_user_management: "AUTH"
 
 # de.NBI ID in OpenAlex
 osiris_openalex_institution: "I4405259170"
+osiris_openalex_update_command: "python -u {{ osiris_www_dir }}/jobs/openalex_topics_citations.py >> {{ openalex_log }} 2>&1"
+osiris_openalex_config: "{{ osiris_www_dir }}/jobs/config.ini"
 
 certbot_bin: "/usr/bin/true"  # Traefik handles SSL, certbot does not need to run
 certbot_well_known_root: "{{ osiris_www_dir }}/_well-known_root"

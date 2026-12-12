@@ -93,6 +93,32 @@
     group: "root"
     mode: "0644"
 
+- name: "Ensure openalex log file exists"
+  ansible.builtin.file:
+    path: "{{ openalex_log }}"
+    owner: "root"
+    group: "root"
+    mode: "0700"
+    state: "touch"
+
+- name: "Add/Update openalex config"
+  ansible.builtin.template:
+    src: "templates/openalex-config.ini.j2"
+    dest: "{{ osiris_openalex_config }}"
+    owner: "apache"
+    group: "apache"
+    mode: "0700"
+
+- name: "Configure daily updates of openalex via cronjob"
+  ansible.builtin.cron:
+    name: "OSIRIS openalex update - Daily at 3:00 (AM)"
+    minute: "00"
+    hour: "03"
+    user: "root"
+    job: "{{ osiris_openalex_update_command }}"
+    cron_file: ansible_openalex_update
+    disabled: "{{ openalex_config_apikey | default('') == '' }}"
+
 - name: "Adjust php.ini settings (larger uploads and security)"
   community.general.ini_file:
     path: "{{ php_conf }}"
