@@ -70,6 +70,13 @@
     line: 'define("SCOPES", "{{ osiris_oauth_scopes }}");'
     state: present
 
+- name: "Ensure OSIRIS OpenAlex institution is set"
+  ansible.builtin.lineinfile:
+    path: "{{ osiris_config_file }}"
+    regexp: '^define\("OPENALEX_INSTITUTION",'
+    line: 'define("OPENALEX_INSTITUTION", "{{ osiris_openalex_institution }}");'
+    state: present
+
 - name: "Adjust php.ini settings (larger uploads and security)"
   community.general.ini_file:
     path: "{{ php_conf }}"
