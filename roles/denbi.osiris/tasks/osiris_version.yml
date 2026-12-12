@@ -1,4 +1,19 @@
 ---
+- name: "Temporarily backup up modified files"
+  ansible.builtin.copy:
+    src: "{{ osiris_www_dir }}/{{ item }}"
+    dest: "/var/tmp/{{ item }}"
+    remote_src: true
+    mode: preserve
+  loop: "{{ osiris_locally_modified_files }}"
+
+- name: "Reset known tracked files to HEAD"
+  become: yes
+  become_user: "apache"
+  ansible.builtin.command:
+    argv: "{{ ['git', 'restore', '--source=HEAD', '--staged', '--worktree', '--'] + osiris_locally_modified_files }}"
+    chdir: "{{ osiris_www_dir }}"
+
 - name: "Checkout matching OSIRIS version"
   ansible.builtin.git:
     repo: "{{ osiris_repo }}"
@@ -13,6 +28,20 @@
     # Prevent ansible from using $HOME/.ansible/tmp
     # which for 'apache' is /usr/share/httpd/.ansible/tmp
     ansible_remote_tmp: /tmp/ansible_osiris_checkout
+
+- name: "Restore backed-up files"
+  ansible.builtin.copy:
+    src: "/var/tmp/{{ item }}"
+    dest: "{{ osiris_www_dir }}/{{ item }}"
+    remote_src: true
+    mode: preserve
+  loop: "{{ osiris_locally_modified_files }}"
+
+- name: "Remove backed-up files in temporary location"
+  ansible.builtin.file:
+    path: "/var/tmp/{{ item }}"
+    state: absent
+  loop: "{{ osiris_locally_modified_files }}"
 
 - name: "Disallow all web crawlers via robots.txt"
   ansible.builtin.copy:
