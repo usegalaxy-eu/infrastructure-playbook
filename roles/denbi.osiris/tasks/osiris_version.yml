@@ -76,7 +76,7 @@
   become_user: apache
   ansible.builtin.shell:
     chdir: "{{ osiris_www_dir }}"
-    cmd: 'PATH="{{ php_bin_dir }}:$PATH" /usr/local/bin/composer update --ignore-platform-reqs'
+    cmd: 'PATH="{{ php_bin_dir }}:$PATH" /usr/local/bin/composer update --ignore-platform-reqs --no-cache'
 
 - name: "Ensure permissions for OSIRIS PHP files"
   ansible.builtin.file:
