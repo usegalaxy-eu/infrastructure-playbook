@@ -349,6 +349,9 @@ tools:
     mem: 4
     rules:
       - if: helpers.tool_version_gte(tool, '1.3.0')
+        # fixed 8 GB: 1.3.0 streams in chunks sized from GALAXY_MEMORY_MB; at an 8 GB grant the peak RSS
+        # was 5.1-6.1 GB for 0.35-1.06 B points; statistics past the grant spill to TMPDIR (up to ~21 GB)
+        mem: 8
         # run inside the job's cgroup, so job metrics include the tool (as for 3dtrees_potree 1.3.0)
         scheduling:
           require:
