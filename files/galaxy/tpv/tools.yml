@@ -347,6 +347,15 @@ tools:
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
+    rules:
+      - if: helpers.tool_version_gte(tool, '1.3.0')
+        # run inside the job's cgroup, so job metrics include the tool (as for 3dtrees_potree 1.3.0)
+        scheduling:
+          require:
+            - singularity
+        params:
+          container_resolvers:
+            - type: explicit_singularity
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_detailview/3dtrees_detailview/.*:
     gpus: 1
