@@ -330,6 +330,17 @@ tools:
     cores: 10
     mem: 20
 
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_segmentanytreev2/3dtrees_segmentanytreev2/.*:
+    gpus: 1
+    cores: 10
+    mem: min(10 + (input_size * 2), 100)
+    scheduling:
+      require:
+        - singularity
+    params:
+      container_resolvers:
+        - type: explicit_singularity
+
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_forestmamba/3dtrees_forestmamba/.*:
     gpus: 1
     cores: 10
