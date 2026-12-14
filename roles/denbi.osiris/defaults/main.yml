@@ -5,8 +5,10 @@ backup_restore_dir: "{{ backup_restore_base_dir }}/denbi_dump"
 cron_bin_dir: /root/bin
 minio_client_bin: "/usr/local/bin/mc"
 restic_backup_script: "{{ cron_bin_dir }}/restic_backup_restore.sh"
-restic_log_dir: /var/log/restic
-restic_log: "{{ restic_log_dir }}/osiris.log"
+
+osiris_log_dir: /var/log/osiris
+restic_log: "{{ osiris_log_dir }}/restic.log"
+openalex_log: "{{ osiris_log_dir }}/openalex.log"
 
 osiris_repo: "https://github.com/OSIRIS-Solutions/osiris.git"
 osiris_dependencies:
@@ -15,3 +17,6 @@ osiris_dependencies:
   - rsync
   - certbot
   - python3-certbot-apache
+
+osiris_locally_modified_files:
+  - composer.lock

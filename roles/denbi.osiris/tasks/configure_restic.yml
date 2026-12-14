@@ -1,7 +1,7 @@
 ---
-- name: "Ensure restic log dir exists"
+- name: "Ensure osiris log dir exists"
   ansible.builtin.file:
-    path: "{{ restic_log_dir }}"
+    path: "{{ osiris_log_dir }}"
     owner: "root"
     group: "root"
     mode: "0750"
@@ -14,14 +14,6 @@
     group: "root"
     mode: "0700"
     state: "touch"
-
-- name: "Add logrotate configuration for restic backup logs"
-  ansible.builtin.template:
-    src: "templates/restic.logrotate.j2"
-    dest: "/etc/logrotate.d/restic"
-    owner: "root"
-    group: "root"
-    mode: "0644"
 
 - name: "Ensure base backup folder exists"
   ansible.builtin.file:
