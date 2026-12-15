@@ -15,6 +15,7 @@ http:
               - "*.usegalaxy.eu"
       rule: >-
         (Host(`usegalaxy.eu`) || HostRegexp(`^.+\.usegalaxy\.eu$`))
+        && !Host(`anubis.usegalaxy.eu`)
         && !PathPrefix(`/api/`) && !Path(`api`)
         && !PathPrefix(`/_upload/`) && !PathPrefix(`/_job_files/`)
         && !PathPrefix(`/beacon/`) && !PathPrefix(`/apollo_api/`)
