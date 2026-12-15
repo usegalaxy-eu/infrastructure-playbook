@@ -12,16 +12,19 @@ store:
 
 bots:
   - name: catch-all
-    action: CHALLENGE
     user_agent_regex: ".*"
+    action: CHALLENGE
+    challenge:
+      algorithm: hashx
+      difficulty: 16
 
 thresholds:
   # By default Anubis ships with the following thresholds:
   - name: minimal-suspicion
-    expression: weight <= 0
+    expression: weight >= 0
     action: CHALLENGE
     challenge:
-      algorithm: sha256
+      algorithm: hashx
       difficulty: 16
 
 # forwardAuth treats any 2xx as "authenticated". The default DENY status of
