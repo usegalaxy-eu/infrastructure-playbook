@@ -252,23 +252,33 @@ tools:
         # - https://github.com/usegalaxy-au/tools-au/commit/6352c107873cf824d83bfe06b368523624746de7
         gpus: 1
       - if: helpers.tool_version_lt(tool, '2.3')
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases/2.2/"
+          ALPHAFOLD_USE_GPU: "False"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
         params:
-          singularity_run_extra_arguments: "--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases/2.2/,ALPHAFOLD_USE_GPU=False"
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - if: helpers.tool_version_gte(tool, '2.3') and helpers.tool_version_lt(tool, '2.3.1+galaxy2')
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases/2.3/"
+          ALPHAFOLD_USE_GPU: "False"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
         params:
-          singularity_run_extra_arguments: "--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases/2.3/,ALPHAFOLD_USE_GPU=False"
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - if: helpers.tool_version_gte(tool, '2.3.1+galaxy2')
-        execute: |
-          from random import SystemRandom
-          if SystemRandom().random() < 0.01 and not job.get_param_values(app).get("model_preset") == "multimer": # Multimer needs more memory than we can currently provide on GPU nodes
-            entity.gpus = 1
-            entity.cores = 8
-            # We are currently utilizing a whole GPU VM (cores 8 mem 40 gpus 1)
-            entity.mem = 32
-            entity.params['singularity_run_extra_arguments'] = '--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases,ALPHAFOLD_USE_GPU=True'
-          else:
-            entity.params['singularity_run_extra_arguments'] = '--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases,ALPHAFOLD_USE_GPU=False'
-        # tweak amount of requested memory depending on the AlphaFold model to be run
+        gpus: 1
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases"
+          ALPHAFOLD_USE_GPU: "True"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
+        params:
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - id: model_preset_multimer
         if: job.get_param_values(app).get("model_preset") == "multimer"
         mem: 69
