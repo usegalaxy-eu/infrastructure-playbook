@@ -1,0 +1,51 @@
+# Anubis policy for usegalaxy.eu, deployed by anubis.yml.
+#
+# The decision of which requests reach anubis at all (blocked AI crawlers by
+# user-agent or IP range) is made in traefik, see
+# templates/traefik/rules/usegalaxy-eu-anubis-router.yml.j2. This policy is a
+# minimal catch-all: everything that arrives here gets challenged.
+
+store:
+  backend: memory
+  parameters: {}
+
+bots:
+  - name: catch-all
+    action: CHALLENGE
+    user_agent_regex: ".*"
+
+thresholds:
+  # By default Anubis ships with the following thresholds:
+  - name: minimal-suspicion
+    expression: weight <= 0
+    action: CHALLENGE
+    challenge:
+      algorithm: sha256
+      difficulty: 16
+
+# forwardAuth treats any 2xx as "authenticated". The default DENY status of
+# 200 would therefore turn denies into passes; force 403.
+status_codes:
+  CHALLENGE: 200
+  DENY: 403
+
+impressum:
+  # Displayed at the bottom of every page rendered by Anubis.
+  footer: >-
+    This website is hosted by the Galaxy Freiburg Group, University of Freiburg. If you have any complaints or notes
+    about the service, please contact
+    <a href="mailto:contact@usegalaxy.eu">contact@usegalaxy.eu</a>
+    and we will assist you as soon as possible.
+  # The imprint page that will be linked to at the footer of every Anubis page.
+  page:
+    # The HTML <title> of the page
+    title: Imprint and Privacy Policy
+    # The HTML contents of the page. The exact contents of this page can
+    # and will vary by locale. Please consult with a lawyer if you are not
+    # sure what to put here
+    body: >-
+      <p>Last updated: December 2026</p>
+      <h2>Information that is gathered from visitors</h2>
+      <p>In common with other websites, log files are stored on the web server saving details such as the visitor's IP address, browser type, referring page and time of visit.</p>
+      <p>Technical cookies may be used to where it is necessary, when interacting with the website.</p>
+      <p>For more information visit <a href="usegalaxy.eu/gdpr">usegalaxy.eu/gdpr</a>.</p>

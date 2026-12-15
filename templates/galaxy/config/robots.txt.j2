@@ -1,0 +1,57 @@
+# Managed by Ansible (sn09.yml, template robots.txt.j2). Do not edit on the server.
+#
+# Regular search engines are allowed, with Galaxy's standard exclusions for
+# dynamic / stateful endpoints. Known LLM / AI training crawlers are blocked
+# and an experimental AI-training opt-out directives is set for the
+# general case, allow indexing/search, disallow AI training.
+#
+# The AI user-agent lists are shared with the nginx rate limit regex and the
+# traefik anubis challenge rule, see robots_ai_blocked_crawlers and
+# robots_ai_allowed_agents in group_vars/all/vars.yml.
+#
+# --- General policy (legitimate search engines) ---
+User-agent: *
+Disallow: /display?
+Disallow: /display_as?
+Disallow: /training-material/
+Disallow: /tool_runner?
+DisallowAITraining: /
+Content-Usage: ai=n
+Content-Signal: search=yes, ai-input=no, ai-train=no
+
+# --- AI / LLM training/search crawlers (disallowed for expensive endpoints) ---
+# Source: https://robotstxt.com/ai
+{% for crawler in robots_ai_blocked_crawlers %}
+User-agent: {{ crawler }}
+{% endfor %}
+Disallow: /display?
+Disallow: /display_as?
+Disallow: /training-material/
+Disallow: /tool_runner?
+Disallow: /api/
+Disallow: /register
+Disallow: /login
+Disallow: /collection/
+Disallow: /dataset/
+Disallow: /datasets/
+Disallow: /jobs/
+Disallow: /?job_id=
+Disallow: /libraries/
+Disallow: /history/
+Disallow: /histories/
+Disallow: /workflow/
+Disallow: /workflows/
+Disallow: /published/
+Disallow: /visualizations/
+Disallow: /display_application/
+DisallowAITraining: /
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+
+# --- AI / LLM agents (allowed site-wide) ---
+# Source: https://robotstxt.com/ai
+{% for agent in robots_ai_allowed_agents %}
+User-agent: {{ agent }}
+{% endfor %}
+Allow: /
+DisallowAITraining: /
+Content-Signal: ai-input=yes, ai-train=no
