@@ -86,7 +86,49 @@
 
     - name: Check if HTCondor is running.
       ansible.builtin.service_facts:
-      register: service_facts
+        register: service_facts
+
+    - name: Check if htcondor repo is present
+      ansible.builtin.command:
+        cmd: dnf info "{{ htcondor_repo_name_el }}"
+      changed_when: false
+      failed_when: false
+      register: htcondor_repo_state
+
+    - name: Replace HTCondor repo
+      when: htcondor_repo_state.rc == 1
+      block:
+        - name: Add HTCondor GPG key
+          ansible.builtin.rpm_key:
+            state: present
+            key: "{{ vault_htcondor_repo_key }}"
+
+        - name: Create temporary dir for repo download
+          ansible.builtin.tempfile:
+            state: file
+            suffix: temp
+          register: htcondor_temp_repodir
+
+        - name: Download protected RPM
+          ansible.builtin.get_url:
+            url: "{{ vault_htcondor_repo_url }}"
+            dest: "{{ htcondor_temp_repodir.path }}"
+            url_username: "{{ vault_htcondor_repo_user }}"
+            url_password: "{{ vault_htcondor_repo_password }}"
+            force_basic_auth: true
+            mode: "0644"
+          register: htcondor_repo_download
+
+        - name: Install Pelican
+          ansible.builtin.dnf:
+            name: https://github.com/PelicanPlatform/pelican/releases/download/v26.0.2/pelican-26.0.2-1.x86_64.rpm
+            state: present
+            disable_gpg_check: true
+
+        - name: Replace repo
+          ansible.builtin.command:
+            cmd: rpm -i --replacefiles "{{ htcondor_repo_download.dest }}"
+
   roles:
     - usegalaxy_eu.handy.os_setup
     - role: usegalaxy-eu.bashrc
@@ -101,6 +143,12 @@
     - role: usegalaxy-eu.remove-orphan-condor-jobs
       when: htcondor_role_submit and inventory_hostname != "maintenance.bi.privat"
   post_tasks:
+    - name: Clean up temp repo dir
+      ansible.builtin.file:
+        path: "{{ htcondor_temp_repodir.path }}"
+        state: absent
+      when: htcondor_repo_state.rc == 1
+
     - name: Add /usr/local/bin to Galaxy's PATH in bashrc file. (usegalaxy-eu.fix-stop-ITs)
       become: true
       when: htcondor_role_submit
