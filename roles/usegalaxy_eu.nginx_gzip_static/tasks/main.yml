@@ -1,0 +1,73 @@
+---
+- name: Ensure nginx gzip cache directory exists
+  ansible.builtin.file:
+    path: "{{ nginx_gzip_static_cache_dir }}"
+    state: directory
+    owner: "{{ nginx_gzip_static_owner }}"
+    group: "{{ nginx_gzip_static_group }}"
+    mode: "0750"
+
+- name: Precompress Galaxy static bundles for nginx gzip_static
+  become: true
+  become_user: "{{ nginx_gzip_static_owner }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 0027
+
+    src_root="{{ galaxy_server_dir }}/static/dist"
+    base="{{ nginx_gzip_static_cache_dir }}"
+    exts=({{ nginx_gzip_static_extensions | map('quote') | join(' ') }})
+    min_size_bytes=1024
+
+    find_expr=()
+    for ext in "${exts[@]}"; do
+      find_expr+=(-o -name "*.${ext}")
+    done
+
+    # Skip if none of the compressible files (> min_size_bytes, allowlisted) changed.
+    stamp=$(find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
+    if [ -f "${base}/current/.stamp" ] && [ "$(cat "${base}/current/.stamp")" = "$stamp" ]; then
+      exit 0
+    fi
+
+    next_name="build.$$"
+    next="${base}/${next_name}"
+    trap 'rm -rf "$next"' EXIT
+    dst_root="${next}/static/dist"
+    mkdir -p "$dst_root"
+
+    compress() {
+      set -euo pipefail
+      umask 0027
+      local src dst
+      for src in "$@"; do
+        dst="${dst_root}/${src#"${src_root}/"}.gz"
+        mkdir -p "${dst%/*}"
+        gzip -9 -n -c "$src" > "$dst"
+        touch -r "$src" "$dst"
+      done
+    }
+    export src_root dst_root
+    export -f compress
+
+    # Precompress compressible files > 1 KiB; smaller ones are served uncompressed via fallback.
+    find "$src_root" -type f -size "+${min_size_bytes}c" \( "${find_expr[@]:1}" \) -print0 |
+      xargs -0 -r -n 16 -P 4 bash -c 'compress "$@"' _
+
+    printf '%s\n' "$stamp" > "${next}/.stamp"
+    ln -sfn "$next_name" "${base}/current.new"
+    mv -Tf "${base}/current.new" "${base}/current"
+    trap - EXIT
+
+    # Remove previous build directories and any leftovers from interrupted runs.
+    for d in "${base}"/build.*; do
+      if [ -d "$d" ] && [ "${d##*/}" != "$next_name" ]; then
+        rm -rf "$d"
+      fi
+    done
+
+    echo "rebuilt: $stamp"
+  args:
+    executable: /bin/bash
+  register: __galaxy_precompress_gz_result
+  changed_when: __galaxy_precompress_gz_result.stdout | length > 0

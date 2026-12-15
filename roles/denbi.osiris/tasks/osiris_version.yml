@@ -1,4 +1,21 @@
 ---
+- name: "Temporarily backup up modified files"
+  ansible.builtin.copy:
+    src: "{{ osiris_www_dir }}/{{ item }}"
+    dest: "/var/tmp/{{ item }}"
+    remote_src: true
+    owner: "apache"
+    group: "apache"
+    mode: "0640"
+  loop: "{{ osiris_locally_modified_files }}"
+
+- name: "Reset known tracked files to HEAD"
+  become: yes
+  become_user: "apache"
+  ansible.builtin.command:
+    argv: "{{ ['git', 'restore', '--source=HEAD', '--staged', '--worktree', '--'] + osiris_locally_modified_files }}"
+    chdir: "{{ osiris_www_dir }}"
+
 - name: "Checkout matching OSIRIS version"
   ansible.builtin.git:
     repo: "{{ osiris_repo }}"
@@ -14,6 +31,22 @@
     # which for 'apache' is /usr/share/httpd/.ansible/tmp
     ansible_remote_tmp: /tmp/ansible_osiris_checkout
 
+- name: "Restore backed-up files"
+  ansible.builtin.copy:
+    src: "/var/tmp/{{ item }}"
+    dest: "{{ osiris_www_dir }}/{{ item }}"
+    remote_src: true
+    owner: "apache"
+    group: "apache"
+    mode: "0640"
+  loop: "{{ osiris_locally_modified_files }}"
+
+- name: "Remove backed-up files in temporary location"
+  ansible.builtin.file:
+    path: "/var/tmp/{{ item }}"
+    state: absent
+  loop: "{{ osiris_locally_modified_files }}"
+
 - name: "Disallow all web crawlers via robots.txt"
   ansible.builtin.copy:
     dest: "{{ osiris_www_dir }}/robots.txt"
@@ -23,6 +56,27 @@
     owner: "apache"
     group: "apache"
     mode: "0640"
+
+- name: "Download composer installer"
+  ansible.builtin.get_url:
+    url: "https://getcomposer.org/installer"
+    dest: "/tmp/composer-setup.php"
+    mode: "0644"
+
+- name: "Install php composer"
+  ansible.builtin.command: "{{ php_bin }} /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer"
+
+- name: "Delete composer installer"
+  ansible.builtin.file:
+    path: "/tmp/composer-setup.php"
+    state: absent
+
+- name: "Update OSIRIS dependencies with composer"
+  become: true
+  become_user: apache
+  ansible.builtin.shell:
+    chdir: "{{ osiris_www_dir }}"
+    cmd: 'PATH="{{ php_bin_dir }}:$PATH" /usr/local/bin/composer update --ignore-platform-reqs --no-cache'
 
 - name: "Ensure permissions for OSIRIS PHP files"
   ansible.builtin.file:

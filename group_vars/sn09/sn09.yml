@@ -220,6 +220,9 @@ nginx_conf_http:
 nginx_enable_default_server: false
 nginx_flavor: ''
 nginx_cache_dir: /var/cache/nginx
+nginx_gzip_static_owner: "{{ galaxy_user.name }}"
+nginx_gzip_static_group: "{{ galaxy_group.name }}"
+nginx_gzip_static_cache_dir: "{{ nginx_cache_dir }}/gzip_static"
 
 # Rate limiting via NGINX
 # (see templates/nginx/conf.d/rate_limit.conf.j2, templates/nginx/galaxy-main.j2)
@@ -291,8 +294,8 @@ galaxy_systemd_memory_limit: 35
 galaxy_systemd_memory_limit_handler: 40
 galaxy_systemd_memory_limit_workflow: 15
 
-galaxy_systemd_gunicorn_max_requests: 25920000  # 24h assuming 300 Requests per second
-galaxy_systemd_gunicorn_max_requests_jitter: 3240000  # 3h assuming 300 Requests per second
+galaxy_systemd_gunicorn_max_requests: "{{ (300 * 3600 * 20) // (galaxy_systemd_gunicorn_workers * galaxy_systemd_gunicorns) }}"  # 20h assuming 300 requests per second
+galaxy_systemd_gunicorn_max_requests_jitter: "{{ (300 * 3600 * 3) // (galaxy_systemd_gunicorn_workers * galaxy_systemd_gunicorns) }}"  # 3h assuming 300 requests per second
 
 # gie_proxy
 gie_proxy_dir: '{{ galaxy_root }}/gie-proxy/proxy'

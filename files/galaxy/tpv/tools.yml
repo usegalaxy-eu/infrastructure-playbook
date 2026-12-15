@@ -92,9 +92,6 @@ tools:
 
   toolshed.g2.bx.psu.edu/repos/bgruening/dna_foundation_models/dna_foundation_models/.*:
     inherits: _basic_docker_tool
-    mem: 16
-    gpus: 1
-    cores: 8
     env:
       GPU_AVAILABLE: 1
 
@@ -255,23 +252,33 @@ tools:
         # - https://github.com/usegalaxy-au/tools-au/commit/6352c107873cf824d83bfe06b368523624746de7
         gpus: 1
       - if: helpers.tool_version_lt(tool, '2.3')
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases/2.2/"
+          ALPHAFOLD_USE_GPU: "False"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
         params:
-          singularity_run_extra_arguments: "--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases/2.2/,ALPHAFOLD_USE_GPU=False"
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - if: helpers.tool_version_gte(tool, '2.3') and helpers.tool_version_lt(tool, '2.3.1+galaxy2')
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases/2.3/"
+          ALPHAFOLD_USE_GPU: "False"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
         params:
-          singularity_run_extra_arguments: "--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases/2.3/,ALPHAFOLD_USE_GPU=False"
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - if: helpers.tool_version_gte(tool, '2.3.1+galaxy2')
-        execute: |
-          from random import SystemRandom
-          if SystemRandom().random() < 0.01 and not job.get_param_values(app).get("model_preset") == "multimer": # Multimer needs more memory than we can currently provide on GPU nodes
-            entity.gpus = 1
-            entity.cores = 8
-            # We are currently utilizing a whole GPU VM (cores 8 mem 40 gpus 1)
-            entity.mem = 32
-            entity.params['singularity_run_extra_arguments'] = '--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases,ALPHAFOLD_USE_GPU=True'
-          else:
-            entity.params['singularity_run_extra_arguments'] = '--env ALPHAFOLD_DB=/data/db/databases/alphafold_databases,ALPHAFOLD_USE_GPU=False'
-        # tweak amount of requested memory depending on the AlphaFold model to be run
+        gpus: 1
+        env:
+          ALPHAFOLD_DB: "/data/db/databases/alphafold_databases"
+          ALPHAFOLD_USE_GPU: "True"
+          SINGULARITYENV_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          SINGULARITYENV_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
+        params:
+          docker_env_ALPHAFOLD_DB: "$ALPHAFOLD_DB"
+          docker_env_ALPHAFOLD_USE_GPU: "$ALPHAFOLD_USE_GPU"
       - id: model_preset_multimer
         if: job.get_param_values(app).get("model_preset") == "multimer"
         mem: 69
@@ -333,6 +340,17 @@ tools:
     cores: 10
     mem: 20
 
+  toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_segmentanytreev2/3dtrees_segmentanytreev2/.*:
+    gpus: 1
+    cores: 10
+    mem: min(10 + (input_size * 2), 100)
+    scheduling:
+      require:
+        - singularity
+    params:
+      container_resolvers:
+        - type: explicit_singularity
+
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_forestmamba/3dtrees_forestmamba/.*:
     gpus: 1
     cores: 10
@@ -350,6 +368,18 @@ tools:
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_standardization/3dtrees_standardization/.*:
     cores: 10
     mem: 4
+    rules:
+      - if: helpers.tool_version_gte(tool, '1.3.0')
+        # fixed 8 GB: 1.3.0 streams in chunks sized from GALAXY_MEMORY_MB; at an 8 GB grant the peak RSS
+        # was 5.1-6.1 GB for 0.35-1.06 B points; statistics past the grant spill to TMPDIR (up to ~21 GB)
+        mem: 8
+        # run inside the job's cgroup, so job metrics include the tool (as for 3dtrees_potree 1.3.0)
+        scheduling:
+          require:
+            - singularity
+        params:
+          container_resolvers:
+            - type: explicit_singularity
 
   toolshed.g2.bx.psu.edu/repos/bgruening/3dtrees_detailview/3dtrees_detailview/.*:
     gpus: 1
@@ -1051,6 +1081,10 @@ tools:
     mem: 32
     cores: 4
 
+  toolshed.g2.bx.psu.edu/repos/iuc/verkko/verkko/.*:
+    mem: 32
+    cores: 4
+
   toolshed.g2.bx.psu.edu/repos/iuc/celltypist/celltypist/.*:
     mem: 16
     cores: 4
@@ -1110,3 +1144,8 @@ tools:
   toolshed.g2.bx.psu.edu/repos/perssond/basic_illumination/basic_illumination/.*:
     params:
       docker_run_extra_arguments: --user 999
+
+  toolshed.g2.bx.psu.edu/repos/imgteam/unzip/unzip/.*:
+    params:
+      container_resolvers:
+        - type: explicit_singularity
