@@ -349,7 +349,7 @@ destinations:
       TMP: "$SCRATCHDIR"
       TEMP: "$SCRATCHDIR"
       MPLCONFIGDIR: "$SCRATCHDIR"
-      ALPHAFOLD_DB: "/scratch.ssd/galaxyeu/permanent/alphafold.db"
+      ALPHAFOLD_DB: "/scratch/local.ssd/galaxyeu/permanent/alphafold.db"
       XDG_CACHE_HOME: "$SCRATCHDIR"
       GPU_AVAILABLE: "1"
     params:
@@ -366,7 +366,7 @@ destinations:
     rules:
       - if: tool.id.startswith("toolshed.g2.bx.psu.edu/repos/galaxy-australia/alphafold2/alphafold") and helpers.tool_version_gte(tool, "2.1.2+galaxy0") and helpers.tool_version_lt(tool, "2.3")
         env:
-          ALPHAFOLD_DB: "/storage/brno11-elixir/projects/alphafold/alphafold.db-2.2"
+                  ALPHAFOLD_DB: "/storage/brno11-elixir/projects/alphafold/alphafold.db-2.2"
       - if: tool.id.startswith("toolshed.g2.bx.psu.edu/repos/galaxy-australia/alphafold2/alphafold") and helpers.tool_version_gte(tool, "2.3.1+galaxy2")
         params:
           singularity_volumes: "$job_directory:rw,$tool_directory:ro,$job_directory/outputs:rw,$working_directory:rw,$SCRATCHDIR,/storage/praha5-elixir/home/galaxyeu:/home/galaxyeu,$ALPHAFOLD_DB:/data/2.3:ro"
