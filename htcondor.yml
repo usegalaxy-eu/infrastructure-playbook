@@ -130,12 +130,6 @@
           ansible.builtin.yum_repository:
           args: "{{ defaults | combine(item) }}"
           loop: "{{ htcondor_repos }}"
-
-    - name: Install Pelican
-      ansible.builtin.dnf:
-        name: https://github.com/PelicanPlatform/pelican/releases/download/v26.0.2/pelican-26.0.2-1.x86_64.rpm
-        state: present
-        disable_gpg_check: true
   roles:
     - usegalaxy_eu.handy.os_setup
     - role: usegalaxy-eu.bashrc
