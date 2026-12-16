@@ -86,7 +86,7 @@
 
     - name: Check if HTCondor is running.
       ansible.builtin.service_facts:
-        register: service_facts
+      register: service_facts
 
     - name: Configure additional YUM repositories for HTCondor
       become: true
