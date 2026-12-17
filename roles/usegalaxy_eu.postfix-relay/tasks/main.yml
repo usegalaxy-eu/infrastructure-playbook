@@ -173,3 +173,12 @@
     name: postfix
     state: started
     enabled: true
+
+- name: Deploy postfix queue metrics script for Telegraf
+  ansible.builtin.copy:
+    src: postfix-queue-metrics.py
+    dest: "{{ postfix_queue_metrics_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: postfix_queue_monitoring_enabled | bool

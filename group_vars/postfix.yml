@@ -21,3 +21,15 @@ postfix_destination_concurrency_limit: 2
 postfix_bulk_subject_regex: '\[Galaxy (bulk|GDPR|Delete Notice)\]'
 postfix_bulk_destination_rate_delay: 30s
 postfix_bulk_destination_concurrency_limit: 2
+postfix_queue_monitoring_enabled: true
+
+# Role: dj-wasabi.telegraf
+telegraf_agent_hostname: "{{ inventory_hostname }}"
+telegraf_plugins_extra:
+  postfix_queue:
+    plugin: "exec"
+    config:
+      - commands = ["{{ postfix_queue_metrics_script_path }}"]
+      - timeout = "10s"
+      - data_format = "influx"
+      - interval = "1m"
