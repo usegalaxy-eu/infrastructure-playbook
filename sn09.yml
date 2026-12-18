@@ -170,8 +170,8 @@
         mode: "0644"
 
     - name: Deploy robots.txt (block LLM crawlers)
-      ansible.builtin.copy:
-        src: files/galaxy/config/robots.txt
+      ansible.builtin.template:
+        src: templates/galaxy/config/robots.txt.j2
         dest: /etc/nginx/robots.txt
         owner: root
         group: root

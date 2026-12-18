@@ -1,0 +1,14 @@
+---
+http:
+  routers:
+    anubis-rtr:
+      rule: "Host(`anubis.usegalaxy.eu`)"
+      service: "anubis"
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: "route53"
+        domains:
+          - main: "usegalaxy.eu"
+            sans:
+              - "*.usegalaxy.eu"
