@@ -13,3 +13,15 @@
       when: ansible_facts['distribution'] == "Rocky"
     - role: usegalaxy-eu.autoupdates
       when: ansible_facts['os_family'] == "RedHat"
+
+# BPF LSM mitigation for the Linux kernel "UAR" vulnerabilities, until the hosts
+# run a fixed kernel: https://github.com/usegalaxy-eu/issues/issues/1143
+# Hosts whose kernel lacks the BPF LSM (e.g. EL 8) are skipped with a warning.
+- name: Mitigate kernel vulnerabilities
+  hosts: all
+  become: true
+  roles:
+    - role: usegalaxy_eu.cve
+      when: ansible_facts['os_family'] == "RedHat"
+      vars:
+        uar_mitigation_skip_unsupported: true
