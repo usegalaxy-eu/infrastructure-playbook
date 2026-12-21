@@ -1,0 +1,24 @@
+---
+http:
+  routers:
+    usegalaxy-eu-anubis-by-ip-rtr:
+      service: usegalaxy-eu
+      middlewares:
+        - anubis
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: "route53"
+        domains:
+          - main: "usegalaxy.eu"
+            sans:
+              - "*.usegalaxy.eu"
+      rule: >-
+        (Host(`usegalaxy.eu`) || HostRegexp(`^.+\.usegalaxy\.eu$`))
+        && !Host(`anubis.usegalaxy.eu`)
+        && !PathPrefix(`/api/`) && !Path(`api`)
+        && !PathPrefix(`/_upload/`) && !PathPrefix(`/_job_files/`)
+        && !PathPrefix(`/beacon/`) && !PathPrefix(`/apollo_api/`)
+        && !Path(`/robots.txt`) && !PathPrefix(`/.well-known/`)
+        && !HostRegexp(`^.+\.ep\.interactivetool\.(.+\.)?usegalaxy\.eu$`)
+        {% if anubis_challenge_ip_ranges %}({% endif %}HeaderRegexp(`User-Agent`, `(?i)({{ robots_ai_blocked_crawlers | map('regex_escape') | join('|') }})`){% if anubis_challenge_ip_ranges | default([]) %}{% for range in anubis_challenge_ip_ranges %}|| ClientIP(`{{ range }}`){% endfor %}){% endif %}

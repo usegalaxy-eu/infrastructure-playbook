@@ -1,0 +1,62 @@
+---
+- name: Configure operating system
+  hosts: anubis
+  become: true
+  vars_files:
+    - secret_group_vars/all.yml
+  roles:
+    - hostname
+    - usegalaxy-eu.dynmotd
+    - geerlingguy.repo-epel
+    - hxr.admin-tools
+    - influxdata.chrony
+    - geerlingguy.docker
+    - usegalaxy_eu.firewall
+
+- name: Anubis
+  hosts: anubis
+  become: true
+  vars_files:
+    - secret_group_vars/all.yml
+    - secret_group_vars/anubis.yml
+  pre_tasks:
+    - name: Install docker python library
+      ansible.builtin.pip:
+        name: docker
+        version: 7.1.0
+        # needed for ansible-core >= 2.17
+        break_system_packages: true
+    - name: Create /etc/anubis
+      ansible.builtin.file:
+        path: /etc/anubis
+        state: directory
+        owner: 1000
+        group: 1000
+        mode: "0750"
+    - name: Deploy anubis policy
+      ansible.builtin.copy:
+        src: files/anubis/botPolicies.yml
+        dest: /etc/anubis/botPolicies.yml
+        owner: 1000
+        group: 1000
+        mode: "0644"
+  roles:
+
+    - dj-wasabi.telegraf
+  tasks:
+    - name: Run anubis container
+      community.docker.docker_container:
+        name: anubis
+        image: "ghcr.io/techarohq/anubis:{{ anubis_version }}"
+        restart_policy: unless-stopped
+        network_mode: host
+        env:
+          BIND: ":8080"
+          TARGET: " "
+          POLICY_FNAME: /etc/anubis/botPolicies.yml
+          PUBLIC_URL: "https://anubis.usegalaxy.eu"
+          COOKIE_DOMAIN: usegalaxy.eu
+          REDIRECT_DOMAINS: "usegalaxy.eu,*.usegalaxy.eu"
+          COOKIE_DYNAMIC_DOMAIN: "true"
+        volumes:
+          - /etc/anubis/botPolicies.yml:/etc/anubis/botPolicies.yml:ro
