@@ -200,8 +200,8 @@ tools:
         fail: |
           Invalid 'Remote resources id' selected in the config menu under 'User -> Preferences -> Manage Information -> Use distributed compute resources'. Please reselect either 'default' or an appropriate remote resource then click 'Save' and rerun your job.
 
-      - id: helmholtz_standalone_pulsar_oidc
-        # Restrict the Helmholtz standalone Pulsar endpoint to users whose Galaxy
+      - id: helmholtz_pulsar_oidc
+        # Restrict the Helmholtz Pulsar endpoint to users whose Galaxy
         # account is linked to the Helmholtz AAI OIDC provider. The provider name
         # is the one configured in oidc_backends_config.xml.
         #
@@ -218,14 +218,14 @@ tools:
           except Exception:
               log.exception(
                   "Could not determine OIDC provider for user %s; "
-                  "not granting helmholtz-standalone-pulsar",
+                  "not granting helmholtz-pulsar",
                   user.id,
               )
               logged_in_via_helmholtz = False
 
           if logged_in_via_helmholtz:
               entity.tpv_tags = entity.tpv_tags.combine(
-                  SchedulingTags(require=["helmholtz-standalone-pulsar"])
+                  SchedulingTags(require=["helmholtz-pulsar"])
               )
     rank: |
       final_destinations = helpers.weighted_random_sampling(candidate_destinations)
