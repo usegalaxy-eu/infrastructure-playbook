@@ -252,6 +252,16 @@ galaxy_jobconf:
         amqp_consumer_timeout: 2.0
         amqp_publish_retry: "true"
         amqp_publish_retry_max_retries: 60
+    - id: pulsar_eu_helmholtz
+      load: galaxy.jobs.runners.pulsar:PulsarMQJobRunner
+      params:
+        amqp_url: "pyamqp://galaxy_helmholtz:{{ rabbitmq_password_galaxy_helmholtz }}@mq.galaxyproject.eu:5671//pulsar/galaxy_helmholtz?ssl=1"
+        galaxy_url: "https://usegalaxy.eu"
+        amqp_acknowledge: "true"
+        amqp_ack_republish_time: 300
+        amqp_consumer_timeout: 2.0
+        amqp_publish_retry: "true"
+        amqp_publish_retry_max_retries: 60
     - id: pulsar_eu_nemo
       load: galaxy.jobs.runners.pulsar:PulsarMQJobRunner
       params:

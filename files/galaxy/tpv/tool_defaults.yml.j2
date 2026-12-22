@@ -199,6 +199,34 @@ tools:
           retval
         fail: |
           Invalid 'Remote resources id' selected in the config menu under 'User -> Preferences -> Manage Information -> Use distributed compute resources'. Please reselect either 'default' or an appropriate remote resource then click 'Save' and rerun your job.
+
+      - id: helmholtz_pulsar_oidc
+        # Restrict the Helmholtz Pulsar endpoint to users whose Galaxy
+        # account is linked to the Helmholtz AAI OIDC provider. The provider name
+        # is the one configured in oidc_backends_config.xml.
+        #
+        # Identity lives in UserAuthnzToken (exposed as user.social_auth), *not*
+        # in user.extra_preferences, so it must be queried from there.
+        if: not (dry_run_mode := job_wrapper is None) and (user is not None)
+        execute: |
+          from tpv.core.entities import SchedulingTags
+
+          try:
+              logged_in_via_helmholtz = any(
+                  auth.provider == "helmholtz" for auth in user.social_auth
+              )
+          except Exception:
+              log.exception(
+                  "Could not determine OIDC provider for user %s; "
+                  "not granting helmholtz-pulsar",
+                  user.id,
+              )
+              logged_in_via_helmholtz = False
+
+          if logged_in_via_helmholtz:
+              entity.tpv_tags = entity.tpv_tags.combine(
+                  SchedulingTags(require=["helmholtz-pulsar"])
+              )
     rank: |
       final_destinations = helpers.weighted_random_sampling(candidate_destinations)
       final_destinations
