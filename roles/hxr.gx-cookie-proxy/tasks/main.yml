@@ -12,11 +12,13 @@
 
 - name: Download proxy
   get_url:
-    url: "https://github.com/hexylena/gx-cookie-proxy/releases/download/v0.9.10/default.gx-cookie-proxy_linux_amd64"
+    url: "https://github.com/hexylena/gx-cookie-proxy/releases/download/v0.9.11/gx-cookie-proxy_linux_amd64"
+    checksum: "sha256:862fd597f3273414a60b2101533cbfa90997d09ff31c232faa10a1716fdc22e1"
     dest: "/usr/bin/gx-cookie-proxy"
     owner: root
     group: root
     mode: 0755
+  notify: Restart gx-cookie-proxy
 
 - name: Deploy env file
   ansible.builtin.template:
@@ -25,6 +27,7 @@
     owner: gxp
     group: gxp
     mode: 0640
+  notify: Restart gx-cookie-proxy
 
 - name: Deploy systemd unit
   copy:
@@ -33,6 +36,7 @@
     owner: root
     group: root
     mode: 0644
+  notify: Restart gx-cookie-proxy
 
 - name: Make sure the service is running
   systemd:

@@ -1,0 +1,6 @@
+---
+- name: Restart gx-cookie-proxy
+  ansible.builtin.systemd:
+    name: gx-cookie-proxy
+    state: restarted
+    daemon_reload: true
